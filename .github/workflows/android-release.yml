@@ -152,9 +152,11 @@ jobs:
           "
 
       # 編譯獨立 Release APK（內含打包後的 JS bundle，不需連 Metro server）
+      # 僅編譯 arm64-v8a（現代 64-bit Android 手機架構，跳過舊 32-bit 與 x86 模擬器架構），
+      # 可大幅縮短 C++ 原生編譯時間並減少約一半 APK 體積
       - name: Build Release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
 
       # 重新命名 APK 加上版本號方便辨識
       - name: Prepare APK artifact
