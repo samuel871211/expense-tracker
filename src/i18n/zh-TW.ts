@@ -106,12 +106,8 @@ export const ZH_TW = {
   'settings.categoryCountSub': '共 {count} 個類別',
   'settings.addExpenseCategory': '新增支出類別',
   'settings.addIncomeCategory': '新增收入類別',
-  'settings.backupTitle': '資料匯入與備份',
-  'settings.backupSub': 'CSV 匯入 · JSON 備份還原',
-  'settings.importCsvTitle': '匯入舊資料 (CSV)',
-  'settings.importCsvSub': '日期,類型,帳號,類別,金額,備註',
-  'settings.importCsvDesc':
-    '將選擇逗號分隔 6 欄 CSV，自動建立缺漏帳戶（含「信用卡」字樣自動歸類為信用卡帳戶）與類別。',
+  'settings.backupTitle': '資料備份與還原',
+  'settings.backupSub': 'JSON 匯出備份 · 匯入還原',
   'settings.exportJsonTitle': '匯出備份 (JSON)',
   'settings.exportJsonSub': '完整備份所有帳戶、初始餘額與記帳明細',
   'settings.exportJsonDesc':

@@ -10,7 +10,7 @@
 ## 1. 產品目標與範圍
 
 ### 1.1 產品定位
-打造一款輕量、單機離線、零雲端依賴的個人記帳 Android APP，支援匯入既有的試算表 CSV 歷史帳目，提供日常收支與帳戶互轉記錄、多帳戶即時餘額追蹤（區分一般帳戶與信用卡帳戶）、月度收支 Donut Chart 統計分析，以及完整 JSON 手動備份與還原。
+打造一款輕量、單機離線、零雲端依賴的個人記帳 Android APP，提供日常收支與帳戶互轉記錄、多帳戶即時餘額追蹤（區分一般帳戶、股票帳戶與信用卡帳戶）、月度收支 Donut Chart 統計分析，以及完整 JSON 手動備份與還原。
 
 ### 1.2 明確排除項目（Out of Scope）
 為保持產品精簡與操作流暢，本版本**不包含**以下功能：
@@ -62,7 +62,7 @@
 ### 2.3 類別（Category）
 - **單層結構**（無子類別）。
 - **支出類別**（`expense`）與**收入類別**（`income`）分開獨立管理。
-- 支援**新增**、**編輯**（名稱、精選 16 款圖示 `icon`、Donut Chart 區分色）、**隱藏／恢復顯示**。
+- 支援**新增**、**編輯**（名稱、精選 17 款圖示 `icon`、Donut Chart 區分色）、**隱藏／恢復顯示**。
 
 ### 2.4 隱藏（封存）防呆規則
 - 為避免刪除帳戶或類別造成歷史帳目遺失或統計錯誤，帳戶與類別採用**「隱藏（`is_hidden`）」**機制：
@@ -88,7 +88,7 @@ APP 採用底部 5 格導覽列（`明細`｜`統計`｜`+`｜`帳戶`｜`設定
 ├── 統計 (月度 Donut Chart + 類別明細)
 ├── ＋ (開啟新增記帳 Modal)
 ├── 帳戶 (資產總覽 + 帳戶清單與排序)
-└── 設定 (MUI Accordion：支出類別 / 收入類別 / 資料匯入與備份)
+└── 設定 (MUI Accordion：外觀主題 / 支出類別 / 收入類別 / 資料備份與還原)
 ```
 
 ### 3.1 分頁一：明細（預設首頁，整合備註搜尋）
@@ -133,7 +133,6 @@ APP 採用底部 5 格導覽列（`明細`｜`統計`｜`+`｜`帳戶`｜`設定
 - **類別管理**：
   - 切換 `支出類別` / `收入類別`。
   - 支援新增、編輯名稱與圖示、隱藏／恢復顯示（目前不開放手動選色，由系統依所選圖示的預設色階自動配發並寫入資料庫，保留未來自訂顏色的擴充空間）。
-- **匯入舊資料（CSV）**：選擇手機內 `.csv` 檔匯入歷史帳目（規格見第 4 節）。
 - **備份與還原（JSON）**：
   - `匯出 JSON 備份`：產出完整資料備份檔並呼叫系統分享選單（可存至本機資料夾或自行上傳雲端）。
   - `匯入 JSON 還原`：選擇先前匯出的 `.json` 檔還原資料。
@@ -154,35 +153,9 @@ APP 採用底部 5 格導覽列（`明細`｜`統計`｜`+`｜`帳戶`｜`設定
 
 ---
 
-## 4. 資料匯入與備份規格
+## 4. 資料備份與還原規格
 
-### 4.1 舊資料 CSV 匯入規格
-- **檔案格式**：UTF-8（需相容 UTF-8 BOM），逗號（`,`）分隔，含標題列。
-- **欄位定義（共 6 欄）**：
-  ```csv
-  日期,類型,帳號,類別,金額,備註
-  2022/1/30 (週日),支出,郵局,生活用品,518,茶葉+HDMI
-  2022/2/5 (週六),帳戶互轉,臺銀,現金,10000,
-  2026/12/4 (週五),帳戶互轉,永豐,永豐信用卡,12325,
-  ```
-- **解析與對應規則**：
-  1. **日期解析**：自動去除星期括號（如 ` (週日)`），支援 `YYYY/M/D`、`YYYY/MM/DD`、`YYYY-MM-DD`，統一轉換為 `YYYY-MM-DD`。
-  2. **金額解析**：自動去除空白、貨幣符號 `$` 與千分位逗號 `,`（支援如 `"10,000"`），轉為正整數。
-  3. **類型對應**：
-     - `支出` → `type = 'expense'`、`account = 帳號`、`category = 類別`
-     - `收入` → `type = 'income'`、`account = 帳號`、`category = 類別`
-     - `帳戶互轉` → `type = 'transfer'`、`account = 帳號`（轉出）、`to_account = 類別`（轉入）、`category = null`
-  4. **自動建立帳戶與信用卡判別**：
-     - 若 `帳號`（或互轉時的 `類別` 欄位轉入帳號）尚未存在於資料庫，自動建立新帳戶，初始餘額預設為 `0`。
-     - **帳戶類型自動判別規則**：名稱包含 `信用卡`（例如 `永豐信用卡`）→ `type = 'credit_card'`；名稱包含 `股`（例如 `永豐股`、`國泰股`）→ `type = 'stock'`；其餘 → `type = 'general'`。
-  5. **自動建立類別**：
-     - 若支出或收入的 `類別` 尚未存在於對應類型中，自動建立該類別並依內建調色盤自動配發圖表顏色。
-  6. **錯誤處理與回饋**：
-     - 跳過全空白列。
-     - 單一 Transaction 批次寫入，確保要嘛全部成功、要嘛不留殘缺資料；若有無法解析的異常列，匯入後回報行號與原因。
-     - 匯入完成後顯示摘要彈窗（例：成功匯入 X 筆交易、自動建立 Y 個帳戶、Z 個類別）。
-
-### 4.2 JSON 備份與還原規格
+### 4.1 JSON 備份與還原規格
 - **匯出檔名**：`expense-tracker-backup-YYYYMMDD-HHmmss.json`
 - **資料結構**：
   ```json
@@ -223,8 +196,14 @@ APP 採用底部 5 格導覽列（`明細`｜`統計`｜`+`｜`帳戶`｜`設定
     ]
   }
   ```
-- **還原流程**：
-  1. 選取 `.json` 檔案後，先驗證 `schemaVersion` 與必要欄位結構是否合法。
+- **還原驗證與流程**：
+  1. 選取 `.json` 檔案後，驗證資料合法性：
+     - `schemaVersion` 必須為 `1`。
+     - `accounts`、`categories`、`transactions` 的 `id` 皆為唯一正整數。
+     - `transactions.date` 符合 `YYYY-MM-DD`，`amount` 為正整數。
+     - `expense` / `income`：`categoryId` 必須指向同 `type` 的存在類別，且 `toAccountId` 為 `null`。
+     - `transfer`：`toAccountId` 必須指向存在帳戶且 `toAccountId !== accountId`，且 `categoryId` 為 `null`。
+     - `categories.icon` 若不在內建 17 款清單中，自動 fallback 為 `pricetag-outline`。
   2. 跳出警告確認視窗（顯示備份時間與筆數，提示將**覆蓋目前手機內所有資料**）。
   3. 確認後於單一 SQLite Transaction 內清空舊表並還原所有 `accounts`、`categories`、`transactions`（保留原始 ID 與關聯；JSON 僅儲存純業務資料不含 `color`，還原時依各類別 `icon` 以三層 fallback 規則自動配發顏色寫入資料庫）。
 
@@ -233,6 +212,15 @@ APP 採用底部 5 格導覽列（`明細`｜`統計`｜`+`｜`帳戶`｜`設定
 ## 5. 資料模型（SQLite Schema）
 
 ```sql
+-- 連線初始化必開（SQLite 預設關閉外鍵檢查）
+PRAGMA foreign_keys = ON;
+
+-- 應用偏好設定表（如 themePreference）
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 -- 帳戶表
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -268,13 +256,18 @@ CREATE TABLE IF NOT EXISTS transactions (
   amount INTEGER NOT NULL CHECK (amount > 0),
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  CHECK (
+    (type = 'transfer' AND to_account_id IS NOT NULL AND to_account_id != account_id AND category_id IS NULL)
+    OR
+    (type IN ('expense', 'income') AND category_id IS NOT NULL AND to_account_id IS NULL)
+  ),
   FOREIGN KEY (account_id) REFERENCES accounts(id),
   FOREIGN KEY (to_account_id) REFERENCES accounts(id),
   FOREIGN KEY (category_id) REFERENCES categories(id)
 );
 
 -- 常用查詢索引
-CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date DESC);
+CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_account ON transactions(account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_to_account ON transactions(to_account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category_id);
@@ -287,15 +280,13 @@ CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category_id
 - **框架**：React Native + Expo (SDK 最新穩定版) + TypeScript
 - **路由導航**：`expo-router`（支援檔案式路由與 Bottom Tabs）
 - **本地資料庫**：`expo-sqlite`
-- **圖表**：`react-native-gifted-charts`（搭配 `react-native-svg`，原生支援互動式 Donut Chart）
-- **檔案與匯入匯出**：
-  - `expo-document-picker`（選取 CSV / JSON）
+- **圖表**：`react-native-svg`（自製輕量互動式 Donut Chart）
+- **檔案與備份還原**：
+  - `expo-document-picker`（選取 JSON 備份檔）
   - `expo-file-system`（讀寫檔案）
   - `expo-sharing`（將匯出的 JSON 交給 Android 系統分享／儲存）
-  - `papaparse`（輕量可靠解析含雙引號與逗號的 CSV）
 - **Android APK 打包方式**：
-  - **方案 A（免裝 Android SDK）**：使用 Expo EAS Build（免費額度，雲端編譯直接下載 `.apk`）。
-  - **方案 B（純本機離線編譯）**：安裝 Android Studio / JDK 後執行 `npx expo prebuild --platform android` 並以 `./gradlew assembleRelease` 產出 `.apk`。
+  - 使用 GitHub Actions CI 自動執行 `expo prebuild` + Gradle `assembleRelease`（僅編譯 `arm64-v8a`）並發佈至 GitHub Releases。
 
 ---
 
@@ -304,8 +295,8 @@ CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category_id
 1. **M1｜專案初始化與資料層**：建立 Expo TypeScript 專案、設定 `expo-router` 4 分頁結構、建立 SQLite Schema 與 Repository 存取層。
 2. **M2｜帳戶、類別與核心記帳**：完成帳戶／類別管理（含隱藏機制）、新增／編輯／刪除交易、帳戶即時餘額與淨資產計算、首頁按月每日明細列表。
 3. **M3｜統計圖表與搜尋篩選**：完成月度支出／收入 Donut Chart 與下方類別明細（含點擊下鑽），以及備註關鍵字搜尋與多條件篩選頁。
-4. **M4｜CSV 匯入與 JSON 備份還原**：實作 6 欄 CSV 解析（含 `信用卡` 自動判別與自動建檔）與 JSON 完整匯出／覆蓋還原功能。
-5. **M5｜體驗打磨與 APK 打包**：實測大量歷史資料（數千筆 CSV）滑動流暢度與邊界案例，打包 Release Android APK 並於實機安裝驗證。
+4. **M4｜JSON 備份與還原**：實作 JSON 完整匯出、schema 驗證與原子覆蓋還原功能。
+5. **M5｜體驗打磨與 APK 打包**：實測大量歷史資料（數千筆交易）滑動流暢度與邊界案例，打包 Release Android APK 並於實機安裝驗證。
 
 ---
 
@@ -316,6 +307,5 @@ CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category_id
 - [ ] 隱藏帳戶或類別後，新增記帳選單不再出現，但歷史明細與統計數字不受影響。
 - [ ] 統計頁切換月份與「支出／收入」時，總額、Donut Chart 比例與下方各類別明細一致，且帳戶互轉不計入支出或收入。
 - [ ] 搜尋與篩選頁可透過備註關鍵字、特定帳戶或特定類別正確查出跨月歷史紀錄。
-- [ ] 匯入既有的 6 欄逗號分隔 CSV 後，自動建立缺少的帳戶（名稱含 `信用卡` 自動設為信用卡帳戶）與類別，且互轉正確對應轉出／轉入帳戶。
 - [ ] 手動匯出 JSON 後清除資料再匯入該 JSON，所有帳戶（含初始餘額與隱藏狀態）、類別與交易紀錄皆可 100% 完整還原。
 - [ ] 成功建置 Android `.apk` 並可於 Android 手機直接安裝與離線使用。

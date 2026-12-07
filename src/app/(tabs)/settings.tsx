@@ -336,7 +336,7 @@ const SettingsScreen: FC = () => {
             )}
         </View>
 
-        {/* Accordion 3: Import & Backup */}
+        {/* Accordion 3: Backup & Restore */}
         <View
           style={[
             styles.accordionCard,
@@ -395,50 +395,6 @@ const SettingsScreen: FC = () => {
                     borderColor: palette.border,
                   },
                 ]}>
-                <Pressable
-                  onPress={() =>
-                    showPlaceholder(
-                      t('settings.importCsvTitle'),
-                      t('settings.importCsvDesc'),
-                    )
-                  }
-                  android_ripple={{
-                    color: rippleColor,
-                    borderless: false,
-                    foreground: true,
-                  }}
-                  style={styles.menuRow}>
-                  <View
-                    style={[
-                      styles.menuIcon,
-                      { backgroundColor: palette.primarySoft },
-                    ]}>
-                    <Ionicons
-                      name="document-text-outline"
-                      size={16}
-                      color={palette.primary}
-                    />
-                  </View>
-                  <View style={styles.menuBody}>
-                    <Text style={[styles.menuTitle, { color: palette.text }]}>
-                      {t('settings.importCsvTitle')}
-                    </Text>
-                    <Text
-                      style={[styles.menuSub, { color: palette.textSecondary }]}>
-                      {t('settings.importCsvSub')}
-                    </Text>
-                  </View>
-                  <Ionicons
-                    name="chevron-forward"
-                    size={15}
-                    color={palette.textMuted}
-                  />
-                </Pressable>
-
-                <View
-                  style={[styles.separator, { backgroundColor: palette.border }]}
-                />
-
                 <Pressable
                   onPress={() =>
                     showPlaceholder(
