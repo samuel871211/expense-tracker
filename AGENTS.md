@@ -43,3 +43,59 @@ Docs: https://docs.expo.dev/eas/index.md
 ## Git Commits
 
 - Always include a `Co-Authored-By` trailer at the end of every commit message with your current model name and effort level, e.g. `Co-Authored-By: Gemini 4 Neon (Medium)`.
+
+## Naming Convention
+
+- PascalCase: React Components, Types, Enum
+  ```tsx
+  const AppLayout: FC = () => {};
+  type AdminUser = { id: string; name: string };
+  ```
+- UPPER_SNAKE_CASE: constants
+  ```ts
+  const MAX_TIMEOUT = 1000;
+
+  // non-primitive values that use UPPER_SNAKE_CASE must add as const
+  const EXAMPLE = [0, 20, 80] as const;
+  const ADMIN_USER: AdminUser = { id: "123", name: "example" } as const;
+  ```
+- camelCase: default
+  ```ts
+  function getUserById(id: string) {}
+  ```
+
+## Coding Style
+
+- Use `as const` object + derived type instead of string-literal union types or `enum`
+  ```ts
+  const PRIORITY = {
+    high: 'high',
+    medium: 'medium',
+    low: 'low',
+  } as const;
+  type Priority = (typeof PRIORITY)[keyof typeof PRIORITY];
+  ```
+- Functions with >= 3 parameters must use a single `params` object (inline callbacks and third-party signatures excepted)
+  ```ts
+  function toParams(params: { a: string; b: string; c: string }) {}
+  ```
+- React Components:
+  - 無 generic：使用 `const Xxx: FC<Props>`
+    ```tsx
+    const AppLayout: FC<AppLayoutProps> = () => {};
+    ```
+  - 有 generic：使用 `function Xxx<T>(props: Props<T>)`
+    ```tsx
+    function FormSelect<TFieldValues extends FieldValues>(
+      props: FormSelectProps<TFieldValues>,
+    ) {}
+    ```
+- functions
+  - 優先使用 `function` keyword
+    ```ts
+    function handleClick() {}
+    ```
+  - 無法使用 `function` keyword 的情境，才使用 `const` keyword
+    ```ts
+    const handleClick: MouseEventHandler = (e) => {};
+    ```
