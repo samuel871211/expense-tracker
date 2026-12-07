@@ -39,5 +39,21 @@
     "web": "expo start --web",
     "lint": "expo lint"
   },
+  "engines": {
+    "node": "24.23.0"
+  },
+  "packageManager": "pnpm@12.26.0",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.23.0",
+      "onFail": "download"
+    },
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
+  },
   "private": true
 }
