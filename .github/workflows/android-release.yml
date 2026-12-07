@@ -1,0 +1,171 @@
+name: Build & Release Android APK
+
+# 觸發條件：
+# 1. push 到 master 且 package.json 有異動（單一版本號來源，app.config.ts 自動同步讀取）
+# 2. workflow_dispatch：允許在 GitHub Actions 頁面手動觸發打包
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "package.json"
+  workflow_dispatch:
+
+# 建立 Git tag 與 GitHub Release 所需的寫入權限
+permissions:
+  contents: write
+
+jobs:
+  # Job 1：檢查 package.json 的版本號是否尚未發佈過（僅允許 master 分支發佈）
+  check-version:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      should_release: ${{ steps.ver.outputs.should_release }}
+    steps:
+      # fetch-depth: 0 以抓回完整 git tag 歷史，才能檢查 tag 是否已存在
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check if version tag already exists
+        id: ver
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          # 若同名 tag 已存在就跳過打包（避免只改 package.json 依賴時重複發版）
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists. Skipping APK build."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New version detected: ${TAG}. Proceeding to build APK."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Job 2：執行 Expo prebuild、APK 簽章打包，並建立 GitHub Tag & Release
+  build-apk:
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      # 關閉 Expo CLI 匿名 telemetry
+      EXPO_NO_TELEMETRY: "1"
+      APP_VERSION: ${{ needs.check-version.outputs.version }}
+      RELEASE_TAG: ${{ needs.check-version.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # 自動讀取 package.json 的 packageManager 欄位安裝對應版本的 pnpm
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      # 自動從 package.json 的 engines.node 欄位讀取 Node.js 版本
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: "package.json"
+          cache: "pnpm"
+
+      # Expo SDK 58 / React Native 0.88 編譯 Android 需要 JDK 17
+      - name: Setup JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      # 快取 Gradle 依賴與編譯產物，加速後續打包
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 依 app.config.ts 即時產生原生 android/ 專案（已自動帶入 version 與 versionCode）
+      - name: Expo Prebuild (Android)
+        run: pnpm exec expo prebuild --platform android --clean
+
+      # 強制從 GitHub Secrets 還原專屬 release.keystore 進行正式簽章（確保未來覆蓋升級不清空 SQLite）
+      # 若缺少任一必要 Secret 直接中止打包，避免誤發 debug 簽章 APK 導致日後無法覆蓋升級
+      - name: Configure release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
+            exit 1
+          fi
+          echo "Configuring release signing keystore from GitHub Secrets..."
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          printf "\nMYAPP_UPLOAD_STORE_FILE=release.keystore\nMYAPP_UPLOAD_KEY_ALIAS=%s\nMYAPP_UPLOAD_STORE_PASSWORD=%s\nMYAPP_UPLOAD_KEY_PASSWORD=%s\n" \
+            "$KEY_ALIAS" "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" >> android/gradle.properties
+          node -e "
+            const fs = require('fs');
+            const p = 'android/app/build.gradle';
+            let content = fs.readFileSync(p, 'utf8');
+            const releaseSigningBlock = \`
+                release {
+                    if (project.hasProperty('MYAPP_UPLOAD_STORE_FILE')) {
+                        storeFile file(MYAPP_UPLOAD_STORE_FILE)
+                        storePassword MYAPP_UPLOAD_STORE_PASSWORD
+                        keyAlias MYAPP_UPLOAD_KEY_ALIAS
+                        keyPassword MYAPP_UPLOAD_KEY_PASSWORD
+                    }
+                }\`;
+            const signingPattern = /signingConfigs\s*\{\s*debug\s*\{[\s\S]*?\}\s*\}/;
+            if (!signingPattern.test(content)) {
+              throw new Error('Could not find signingConfigs.debug block in android/app/build.gradle');
+            }
+            content = content.replace(
+              signingPattern,
+              (m) => m.slice(0, -1) + releaseSigningBlock + '\n    }'
+            );
+            const buildTypesIdx = content.indexOf('buildTypes');
+            if (buildTypesIdx === -1) {
+              throw new Error('Could not find buildTypes block in android/app/build.gradle');
+            }
+            const beforeBuildTypes = content.slice(0, buildTypesIdx);
+            const buildTypesPart = content.slice(buildTypesIdx);
+            const releaseTypePattern = /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/;
+            if (!releaseTypePattern.test(buildTypesPart)) {
+              throw new Error('Could not find signingConfigs.debug inside buildTypes.release');
+            }
+            const updatedBuildTypes = buildTypesPart.replace(
+              releaseTypePattern,
+              '\$1signingConfig signingConfigs.release'
+            );
+            content = beforeBuildTypes + updatedBuildTypes;
+            if (!/(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.release/.test(updatedBuildTypes)) {
+              throw new Error('Verification failed: buildTypes.release is not configured with signingConfigs.release');
+            }
+            fs.writeFileSync(p, content);
+            console.log('Verified: buildTypes.release is configured with signingConfigs.release.');
+          "
+
+      # 編譯獨立 Release APK（內含打包後的 JS bundle，不需連 Metro server）
+      - name: Build Release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      # 重新命名 APK 加上版本號方便辨識
+      - name: Prepare APK artifact
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk "expense-tracker-${RELEASE_TAG}.apk"
+
+      # 自動建立 Git tag 與 GitHub Release，並將 APK 附加到 Release 檔案中
+      - name: Create GitHub Tag & Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          files: expense-tracker-${{ env.RELEASE_TAG }}.apk
