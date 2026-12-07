@@ -1,18 +1,66 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import type { FC } from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import { SnackbarProvider } from '@/components/snackbar-provider';
+import {
+  ThemeModeProvider,
+  useIsDark,
+  usePalette,
+} from '@/constants/palette';
+import { t } from '@/i18n';
 
-SplashScreen.preventAutoHideAsync();
+  const AppShell: FC = () => {
+    const isDark = useIsDark();
+    const palette = usePalette();
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
-  return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
-  );
-}
+    return (
+      <ThemeProvider value={isDark ? DarkTheme : DefaultTheme}>
+        <SnackbarProvider>
+          <StatusBar style={isDark ? 'light' : 'dark'} />
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: palette.surface },
+              headerTintColor: palette.text,
+              headerShadowVisible: false,
+              contentStyle: { backgroundColor: palette.background },
+            }}>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen
+              name="transaction-form"
+              options={{
+                presentation: 'modal',
+                title: t('txForm.addTitle'),
+              }}
+            />
+            <Stack.Screen
+              name="account-form"
+              options={{
+                presentation: 'modal',
+                title: t('accountForm.addTitle'),
+              }}
+            />
+            <Stack.Screen
+              name="filtered-transactions"
+              options={{
+                title: t('tab.transactions'),
+              }}
+            />
+          </Stack>
+        </SnackbarProvider>
+      </ThemeProvider>
+    );
+};
+
+  const RootLayout: FC = () => {
+    return (
+      <SafeAreaProvider>
+        <ThemeModeProvider>
+          <AppShell />
+        </ThemeModeProvider>
+      </SafeAreaProvider>
+    );
+};
+
+export default RootLayout;
