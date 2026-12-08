@@ -1,56 +1,55 @@
-# Welcome to your Expo app 👋
+# 昱昇記帳本
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+## 下載方式
 
-## Get started
+目前僅支援 **Android（64-bit / `arm64-v8a`）** 裝置，請依以下步驟安裝：
 
-1. Install dependencies
+1. 前往 [GitHub Releases](https://github.com/samuel871211/expense-tracker/releases/latest) 下載最新版本的 `expense-tracker-v*.apk`。
+2. 在手機上開啟下載的 `.apk` 檔進行安裝（首次安裝若跳出提示，請允許「安裝未知應用程式」）。
+3. 日後更新時，直接下載新版 `.apk` 覆蓋安裝即可保留原有的本機記帳資料。
 
-   ```bash
-   npm install
-   ```
+## 功能介紹
 
-2. Start the app
+- **收支明細**：依月份檢視「本月收入 − 本月支出 ＝ 本月結餘」總覽，按日期分組顯示每日小計與交易紀錄，並支援關鍵字搜尋。
+- **快速記帳**：支援「支出」、「收入」與「帳戶互轉」，可設定金額、日期、帳戶、類別與備註。
+- **收支分析**：提供月度支出／收入圓環圖與各類別佔比，點擊下方類別可直接鑽取查看該類別明細。
+- **帳戶與淨資產**：分類管理「一般帳戶」、「股票帳戶」與「信用卡帳戶」，即時彙總淨資產並支援新增與管理多個帳戶。
+- **設定與 JSON 備份**：支援外觀主題切換（淺色／深色／跟隨系統）、管理收支類別，以及完整的 **JSON 匯出備份與匯入還原**。
+- **自訂類別**：可自由新增支出與收入類別，並從多款內建圖示中挑選搭配。
 
-   ```bash
-   npx expo start
-   ```
+<table>
+  <tr>
+    <td align="center">
+      <img src="./docs/明細.jpg" width="240" alt="收支明細" /><br />
+      <b>收支明細</b>
+    </td>
+    <td align="center">
+      <img src="./docs/記一筆.jpg" width="240" alt="記一筆" /><br />
+      <b>快速記帳</b>
+    </td>
+    <td align="center">
+      <img src="./docs/支出收入分析.jpg" width="240" alt="支出收入分析" /><br />
+      <b>收支分析</b>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="./docs/帳戶統計.jpg" width="240" alt="帳戶統計" /><br />
+      <b>帳戶與淨資產</b>
+    </td>
+    <td align="center">
+      <img src="./docs/設定.jpg" width="240" alt="設定" /><br />
+      <b>設定與 JSON 備份</b>
+    </td>
+    <td align="center">
+      <img src="./docs/新增類別.jpg" width="240" alt="新增類別" /><br />
+      <b>自訂類別</b>
+    </td>
+  </tr>
+</table>
 
-In the output, you'll find options to open the app in a
+## 初衷
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+用了五年的記帳 App，最近不僅開始出現廣告，介面也大幅改版且無法切回舊版，原本支援的 JSON 備份匯出功能更直接被移除。
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
-
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+身為工程師，又碰上 2026 年 AI 工具大爆發的時代，心想「自己做一套應該不會太難」——於是花了兩天時間，打造出這款完全屬於自己、無廣告且資料自主的記帳 App。
