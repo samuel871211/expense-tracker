@@ -1,0 +1,118 @@
+import type { IoniconName } from '@/constants/icons';
+
+export const TRANSACTION_TYPE = {
+  expense: 'expense',
+  income: 'income',
+  transfer: 'transfer',
+} as const;
+
+export type TransactionType =
+  (typeof TRANSACTION_TYPE)[keyof typeof TRANSACTION_TYPE];
+
+export const ACCOUNT_TYPE = {
+  general: 'general',
+  stock: 'stock',
+  credit_card: 'credit_card',
+} as const;
+
+export type AccountType = (typeof ACCOUNT_TYPE)[keyof typeof ACCOUNT_TYPE];
+
+export const CATEGORY_TYPE = {
+  expense: 'expense',
+  income: 'income',
+} as const;
+
+export type CategoryType = (typeof CATEGORY_TYPE)[keyof typeof CATEGORY_TYPE];
+
+export interface Account {
+  id: number;
+  name: string;
+  type: AccountType;
+  initialBalance: number;
+  balance: number;
+  isHidden: boolean;
+  sortOrder: number;
+}
+
+export interface Category {
+  id: number;
+  name: string;
+  type: CategoryType;
+  icon: IoniconName;
+  color: string;
+  isHidden: boolean;
+  sortOrder: number;
+}
+
+export interface TransactionItem {
+  id: number;
+  date: string;
+  dateLabel: string;
+  type: TransactionType;
+  accountId: number;
+  account: string;
+  toAccountId: number | null;
+  toAccount?: string;
+  categoryId: number | null;
+  category?: string;
+  categoryIcon?: IoniconName;
+  categoryColor?: string;
+  amount: number;
+  note: string;
+}
+
+export interface DayGroup {
+  date: string;
+  dateLabel: string;
+  dayExpense: number;
+  dayIncome: number;
+  items: readonly TransactionItem[];
+}
+
+export interface CategoryStat {
+  categoryId: number;
+  category: string;
+  icon: IoniconName;
+  color: string;
+  amount: number;
+  percent: number;
+  count: number;
+}
+
+export interface BackupAccount {
+  id: number;
+  name: string;
+  type: AccountType;
+  initialBalance: number;
+  isHidden: boolean;
+  sortOrder: number;
+}
+
+export interface BackupCategory {
+  id: number;
+  name: string;
+  type: CategoryType;
+  icon: IoniconName;
+  color?: string;
+  isHidden: boolean;
+  sortOrder: number;
+}
+
+export interface BackupTransaction {
+  id: number;
+  date: string;
+  type: TransactionType;
+  accountId: number;
+  toAccountId: number | null;
+  categoryId: number | null;
+  amount: number;
+  note: string;
+}
+
+export interface BackupPayload {
+  schemaVersion: 1;
+  exportedAt: string;
+  accounts: BackupAccount[];
+  categories: BackupCategory[];
+  transactions: BackupTransaction[];
+}

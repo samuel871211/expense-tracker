@@ -2,11 +2,15 @@ export const ZH_TW = {
   // Common
   'common.save': '儲存',
   'common.cancel': '取消',
+  'common.confirm': '確定',
   'common.delete': '刪除',
   'common.done': '完成',
   'common.add': '新增',
   'common.sort': '排序',
+  'common.manage': '管理',
   'common.view': '查看',
+  'common.error': '發生錯誤',
+  'common.loadError': '載入資料失敗',
   'common.expense': '支出',
   'common.income': '收入',
   'common.transfer': '帳戶互轉',
@@ -36,9 +40,11 @@ export const ZH_TW = {
   'transactions.monthlyExpense': '本月支出',
   'transactions.monthlyIncome': '本月收入',
   'transactions.monthlyBalance': '本月結餘',
-  'transactions.dayIncomePrefix': '收',
-  'transactions.dayExpensePrefix': '支',
+  'transactions.totalExpense': '合計支出',
+  'transactions.totalIncome': '合計收入',
+  'transactions.totalBalance': '合計結餘',
   'transactions.emptyMonth': '本月尚無明細紀錄',
+  'transactions.emptySearch': '找不到符合條件的紀錄',
 
   // Stats Tab
   'stats.monthlyExpenseTitle': '每月支出',
@@ -46,9 +52,9 @@ export const ZH_TW = {
   'stats.categoryBreakdown': '各類別明細',
   'stats.categoryBreakdownHint': '點擊查看該類別明細',
   'stats.minorOthers': '其餘項目',
+  'stats.emptyMonth': '本月尚無統計資料',
 
   // Filtered Transactions Sub-page
-  'filtered.currentBalance': '目前餘額',
   'filtered.monthlyTotal': '本月合計',
 
   // Accounts Tab
@@ -60,6 +66,7 @@ export const ZH_TW = {
   'accounts.hiddenBadge': '已隱藏',
   'accounts.hideArchived': '隱藏已封存帳戶',
   'accounts.showArchived': '顯示已隱藏帳戶 ({count})',
+  'accounts.emptyAll': '尚無帳戶，請點右上角「新增」建立帳戶',
 
   // Account Form Modal
   'accountForm.addTitle': '新增帳戶',
@@ -72,6 +79,12 @@ export const ZH_TW = {
   'accountForm.defaultName': '新帳戶',
   'accountForm.savedAdded': '已新增帳戶 · {name}',
   'accountForm.savedUpdated': '已更新帳戶 · {name}',
+  'accountForm.nameRequired': '請輸入帳戶名稱',
+  'accountForm.nameDuplicate': '已存在相同名稱的帳戶',
+  'accountForm.balanceInvalid': '初始餘額必須為整數',
+  'accountForm.deleteDialogTitle': '刪除帳戶',
+  'accountForm.deleteDialogMessage': '確定要徹底刪除「{name}」嗎？',
+  'accountForm.deletedSnackbar': '已刪除帳戶 · {name}',
 
   // Transaction Form Modal
   'txForm.addTitle': '記一筆',
@@ -94,6 +107,12 @@ export const ZH_TW = {
   'txForm.deleteDialogMessage': '確定要刪除這筆紀錄嗎？',
   'txForm.deletedSnackbar': '已刪除紀錄',
   'txForm.savedSnackbar': '已儲存 · {date}',
+  'txForm.amountInvalid': '請輸入大於 0 的整數金額',
+  'txForm.accountRequired': '請先選擇帳號（若尚無帳戶請先至帳戶頁建立）',
+  'txForm.toAccountRequired': '請選擇轉入帳號',
+  'txForm.sameAccountError': '轉出帳號與轉入帳號不可相同',
+  'txForm.categoryRequired': '請先選擇類別（若尚無類別請先至設定頁建立）',
+  'txForm.selectPlaceholder': '請選擇',
 
   // Settings Tab
   'settings.title': '設定',
@@ -116,11 +135,32 @@ export const ZH_TW = {
   'settings.importJsonSub': '從 JSON 備份檔還原全部資料',
   'settings.importJsonDesc':
     '將讀取先前的備份 JSON 並覆蓋還原手機內所有資料。',
-  'settings.versionLabel': '個人記帳 APP · v0.1.0 (UI Prototype)',
+  'settings.versionLabel': '昱昇記帳本 · v{version}',
   'settings.editCategoryTitle': '編輯類別',
   'settings.addCategoryTitle': '新增類別',
   'settings.categoryNamePlaceholder': '輸入類別名稱',
   'settings.iconPickerLabel': '選擇圖示',
+  'settings.hideCategoryTitle': '隱藏此類別',
+  'settings.hideCategorySub': '新記帳選單不再出現，歷史明細與統計不受影響',
+  'settings.categoryNameRequired': '請輸入類別名稱',
+  'settings.categoryNameDuplicate': '同類型中已存在相同名稱的類別',
+  'settings.categoryAdded': '已新增類別 · {name}',
+  'settings.categoryUpdated': '已更新類別 · {name}',
+  'settings.categoryDeleted': '已刪除類別 · {name}',
+  'settings.deleteCategoryTitle': '刪除類別',
+  'settings.deleteCategoryMessage': '確定要徹底刪除「{name}」嗎？',
+  'settings.showHiddenCategories': '顯示已隱藏 ({count})',
+  'settings.hideHiddenCategories': '隱藏已封存',
+  'settings.exportUnavailable': '此裝置不支援系統分享功能',
+  'settings.exportFailed': '匯出備份失敗',
+  'settings.importInvalidTitle': '備份檔格式錯誤',
+  'settings.importConfirmTitle': '確認覆蓋還原',
+  'settings.importConfirmMessage':
+    '備份時間：{exportedAt}\n包含 {accounts} 個帳戶、{categories} 個類別、{transactions} 筆交易。\n\n此操作將覆蓋目前手機內所有資料，確定要還原嗎？',
+  'settings.importReading': '正在讀取備份檔...',
+  'settings.importLoading': '正在還原資料，請稍候...',
+  'settings.importSuccess': '還原完成 · 共 {count} 筆交易',
+  'settings.importFailed': '還原資料失敗',
 
   // Category Icon Labels
   'icon.dining': '餐飲',

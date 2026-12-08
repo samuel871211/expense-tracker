@@ -9,6 +9,7 @@ import {
   useIsDark,
   usePalette,
 } from '@/constants/palette';
+import { AppDatabaseProvider } from '@/db/provider';
 import { t } from '@/i18n';
 
   const AppShell: FC = () => {
@@ -53,14 +54,16 @@ import { t } from '@/i18n';
     );
 };
 
-  const RootLayout: FC = () => {
-    return (
-      <SafeAreaProvider>
+const RootLayout: FC = () => {
+  return (
+    <SafeAreaProvider>
+      <AppDatabaseProvider>
         <ThemeModeProvider>
           <AppShell />
         </ThemeModeProvider>
-      </SafeAreaProvider>
-    );
+      </AppDatabaseProvider>
+    </SafeAreaProvider>
+  );
 };
 
 export default RootLayout;

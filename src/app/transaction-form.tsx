@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { type FC, useState } from 'react';
+import { useSQLiteContext } from 'expo-sqlite';
+import { type FC, useEffect, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -24,14 +25,29 @@ import {
 } from '@/components/picker-drawer';
 import { useSnackbar } from '@/components/snackbar-provider';
 import { usePalette } from '@/constants/palette';
+import { useDataSync } from '@/db/provider';
 import {
-  MOCK_ACCOUNTS,
-  MOCK_EXPENSE_CATEGORIES,
-  MOCK_INCOME_CATEGORIES,
+  createTransaction,
+  deleteTransaction,
+  getAccountsWithBalances,
+  getCategories,
+  getTransactionById,
+  updateTransaction,
+} from '@/db/repository';
+import {
+  type Account,
+  CATEGORY_TYPE,
+  type Category,
   TRANSACTION_TYPE,
-  TransactionType,
-} from '@/data/mock';
+  type TransactionType,
+} from '@/db/types';
 import { t } from '@/i18n';
+import {
+  formatAmountInput,
+  padTwo,
+  parseIsoDate,
+  toIsoDate,
+} from '@/utils/format';
 
 const ACCOUNT_DRAWER_TARGET = {
   account: 'account',
@@ -41,14 +57,19 @@ const ACCOUNT_DRAWER_TARGET = {
 type AccountDrawerTarget =
   (typeof ACCOUNT_DRAWER_TARGET)[keyof typeof ACCOUNT_DRAWER_TARGET];
 
-const ACTIVE_ACCOUNTS = MOCK_ACCOUNTS.filter((a) => !a.isHidden);
-
 const TransactionFormScreen: FC = () => {
+  const db = useSQLiteContext();
+  const { notifyChange } = useDataSync();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const { showSnackbar } = useSnackbar();
   const params = useLocalSearchParams<{ mode?: string; id?: string }>();
-  const isEditMode = params.mode === 'edit';
+  const editId = params.id ? Number(params.id) : null;
+  const isEditMode =
+    params.mode === 'edit' && editId !== null && Number.isInteger(editId);
+
+  const [allAccounts, setAllAccounts] = useState<Account[]>([]);
+  const [allCategories, setAllCategories] = useState<Category[]>([]);
 
   const [type, setType] = useState<TransactionType>(TRANSACTION_TYPE.expense);
   const [date, setDate] = useState(() => new Date());
@@ -57,23 +78,93 @@ const TransactionFormScreen: FC = () => {
     useState<AccountDrawerTarget | null>(null);
   const [categoryDrawerVisible, setCategoryDrawerVisible] = useState(false);
 
-  const [amount, setAmount] = useState('518');
-  const [account, setAccount] = useState('郵局');
-  const [toAccount, setToAccount] = useState('現金');
-  const [category, setCategory] = useState('生活用品');
+  const [amount, setAmount] = useState('');
+  const [accountId, setAccountId] = useState<number | null>(null);
+  const [toAccountId, setToAccountId] = useState<number | null>(null);
+  const [categoryId, setCategoryId] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const [initialSnapshot, setInitialSnapshot] = useState<{
+    type: TransactionType;
+    isoDate: string;
+    amount: string;
+    accountId: number;
+    toAccountId: number | null;
+    categoryId: number | null;
+    note: string;
+  } | null>(null);
 
-  const categories =
-    type === TRANSACTION_TYPE.income
-      ? MOCK_INCOME_CATEGORIES
-      : MOCK_EXPENSE_CATEGORIES;
+  // 表單掛載時從外部 SQLite 非同步載入帳戶清單、類別清單與編輯中的交易資料
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      getAccountsWithBalances(db),
+      getCategories(db),
+      isEditMode && editId !== null
+        ? getTransactionById(db, editId)
+        : Promise.resolve(null),
+    ])
+      .then(([accounts, categories, existing]) => {
+        if (!active) return;
+        setAllAccounts(accounts);
+        setAllCategories(categories);
+
+        const activeAccounts = accounts.filter((a) => !a.isHidden);
+
+        if (isEditMode && !existing) {
+          router.back();
+          return;
+        }
+
+        if (existing) {
+          setType(existing.type);
+          setDate(parseIsoDate(existing.date));
+          setAmount(formatAmountInput(String(existing.amount)));
+          setAccountId(existing.accountId);
+          setToAccountId(
+            existing.toAccountId ??
+              activeAccounts.find((a) => a.id !== existing.accountId)?.id ??
+              activeAccounts[0]?.id ??
+              null,
+          );
+          setCategoryId(existing.categoryId);
+          setNote(existing.note);
+          setInitialSnapshot({
+            type: existing.type,
+            isoDate: existing.date,
+            amount: String(existing.amount),
+            accountId: existing.accountId,
+            toAccountId: existing.toAccountId,
+            categoryId: existing.categoryId,
+            note: existing.note.trim(),
+          });
+        }
+      })
+      .catch((error) => {
+        console.error('[TransactionFormScreen] 載入表單資料失敗', error);
+        if (active) Alert.alert(t('common.error'), t('common.loadError'));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [db, isEditMode, editId]);
+
+  const activeAccounts = allAccounts.filter((a) => !a.isHidden);
+  const activeCategories = allCategories.filter(
+    (c) =>
+      !c.isHidden &&
+      c.type ===
+        (type === TRANSACTION_TYPE.income
+          ? CATEGORY_TYPE.income
+          : CATEGORY_TYPE.expense),
+  );
 
   const selectedAccountObj =
-    ACTIVE_ACCOUNTS.find((a) => a.name === account) ?? ACTIVE_ACCOUNTS[0];
+    allAccounts.find((a) => a.id === accountId) ?? null;
   const selectedToAccountObj =
-    ACTIVE_ACCOUNTS.find((a) => a.name === toAccount) ?? ACTIVE_ACCOUNTS[0];
+    allAccounts.find((a) => a.id === toAccountId) ?? null;
   const selectedCategoryObj =
-    categories.find((c) => c.name === category) ?? categories[0];
+    allCategories.find((c) => c.id === categoryId) ?? null;
 
   const accentColor = (() => {
     if (type === TRANSACTION_TYPE.expense) return palette.expense;
@@ -81,7 +172,41 @@ const TransactionFormScreen: FC = () => {
     return palette.transfer;
   })();
 
+  const isDirty = (() => {
+    if (!isEditMode) return true;
+    if (!initialSnapshot) return false;
+    const normalizedAmount = amount.trim().replace(/,/g, '');
+    const normalizedNote = note.trim();
+    if (type !== initialSnapshot.type) return true;
+    if (toIsoDate(date) !== initialSnapshot.isoDate) return true;
+    if (normalizedAmount !== initialSnapshot.amount) return true;
+    if (accountId !== initialSnapshot.accountId) return true;
+    if (type === TRANSACTION_TYPE.transfer) {
+      if (toAccountId !== initialSnapshot.toAccountId) return true;
+    } else if (categoryId !== initialSnapshot.categoryId) {
+      return true;
+    }
+    return normalizedNote !== initialSnapshot.note;
+  })();
+
+  function handleAmountChange(text: string) {
+    setAmount(formatAmountInput(text));
+  }
+
+  function handleTypeChange(nextType: TransactionType) {
+    setType(nextType);
+    if (nextType === TRANSACTION_TYPE.transfer) return;
+    const nextCats = allCategories.filter(
+      (c) => !c.isHidden && c.type === nextType,
+    );
+    const matchesNextType = nextCats.some((c) => c.id === categoryId);
+    if (!matchesNextType) {
+      setCategoryId(null);
+    }
+  }
+
   function handleDelete() {
+    if (!isEditMode || editId === null) return;
     Alert.alert(
       t('txForm.deleteDialogTitle'),
       t('txForm.deleteDialogMessage'),
@@ -90,45 +215,113 @@ const TransactionFormScreen: FC = () => {
         {
           text: t('common.delete'),
           style: 'destructive',
-          onPress: () => {
-            router.back();
-            showSnackbar({ message: t('txForm.deletedSnackbar') });
+          onPress: async () => {
+            try {
+              await deleteTransaction(db, editId);
+              notifyChange();
+              router.back();
+              showSnackbar({ message: t('txForm.deletedSnackbar') });
+            } catch (error) {
+              Alert.alert(
+                t('common.error'),
+                error instanceof Error ? error.message : t('common.error'),
+              );
+            }
           },
         },
       ],
     );
   }
 
-  function handleSave() {
+  async function handleSave() {
+    const parsedAmount = Number(amount.trim().replace(/,/g, ''));
+    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
+      Alert.alert(t('common.error'), t('txForm.amountInvalid'));
+      return;
+    }
+    if (accountId === null) {
+      Alert.alert(t('common.error'), t('txForm.accountRequired'));
+      return;
+    }
+
+    let finalToAccountId: number | null = null;
+    let finalCategoryId: number | null = null;
+
+    if (type === TRANSACTION_TYPE.transfer) {
+      if (toAccountId === null) {
+        Alert.alert(t('common.error'), t('txForm.toAccountRequired'));
+        return;
+      }
+      if (toAccountId === accountId) {
+        Alert.alert(t('common.error'), t('txForm.sameAccountError'));
+        return;
+      }
+      finalToAccountId = toAccountId;
+    } else {
+      if (categoryId === null) {
+        Alert.alert(t('common.error'), t('txForm.categoryRequired'));
+        return;
+      }
+      finalCategoryId = categoryId;
+    }
+
+    const isoDate = toIsoDate(date);
     const savedYear = date.getFullYear();
     const savedMonth = date.getMonth() + 1;
     const savedDay = date.getDate();
-    const dateShort = `${savedYear}/${String(savedMonth).padStart(2, '0')}/${String(savedDay).padStart(2, '0')}`;
+    const dateShort = `${savedYear}/${padTwo(savedMonth)}/${padTwo(savedDay)}`;
 
-    // Prototype demo target IDs so user can see scroll-to-item + active highlight
-    const demoTargetId = (() => {
-      if (params.id) return params.id;
-      if (savedYear === 2026 && savedMonth === 11) return 'n4';
-      if (savedYear === 2026 && savedMonth === 10) return 'o2';
-      return 't9';
-    })();
-
-    router.back();
-    showSnackbar({
-      message: t('txForm.savedSnackbar', { date: dateShort }),
-      actionLabel: t('common.view'),
-      onAction: () => {
-        router.navigate({
-          pathname: '/',
-          params: {
-            jumpYear: String(savedYear),
-            jumpMonth: String(savedMonth),
-            highlightId: demoTargetId,
-            jumpTs: String(Date.now()),
-          },
+    try {
+      let savedId: number;
+      if (isEditMode && editId !== null) {
+        await updateTransaction({
+          db,
+          id: editId,
+          date: isoDate,
+          type,
+          accountId,
+          toAccountId: finalToAccountId,
+          categoryId: finalCategoryId,
+          amount: parsedAmount,
+          note: note.trim(),
         });
-      },
-    });
+        savedId = editId;
+      } else {
+        savedId = await createTransaction({
+          db,
+          date: isoDate,
+          type,
+          accountId,
+          toAccountId: finalToAccountId,
+          categoryId: finalCategoryId,
+          amount: parsedAmount,
+          note: note.trim(),
+        });
+      }
+
+      notifyChange();
+      router.back();
+      showSnackbar({
+        message: t('txForm.savedSnackbar', { date: dateShort }),
+        actionLabel: t('common.view'),
+        onAction: () => {
+          router.navigate({
+            pathname: '/',
+            params: {
+              jumpYear: String(savedYear),
+              jumpMonth: String(savedMonth),
+              highlightId: String(savedId),
+              jumpTs: String(Date.now()),
+            },
+          });
+        },
+      });
+    } catch (error) {
+      Alert.alert(
+        t('common.error'),
+        error instanceof Error ? error.message : t('common.error'),
+      );
+    }
   }
 
   return (
@@ -174,11 +367,7 @@ const TransactionFormScreen: FC = () => {
             return (
               <Pressable
                 key={item.key}
-                onPress={() => {
-                  setType(item.key);
-                  if (item.key === 'income') setCategory(MOCK_INCOME_CATEGORIES[0].name);
-                  if (item.key === 'expense') setCategory(MOCK_EXPENSE_CATEGORIES[0].name);
-                }}
+                onPress={() => handleTypeChange(item.key)}
                 style={[
                   styles.typeBtn,
                   active && { backgroundColor: palette.surface },
@@ -204,7 +393,7 @@ const TransactionFormScreen: FC = () => {
             <Text style={[styles.currencySign, { color: accentColor }]}>$</Text>
             <TextInput
               value={amount}
-              onChangeText={setAmount}
+              onChangeText={handleAmountChange}
               keyboardType="number-pad"
               placeholder="0"
               placeholderTextColor={palette.textMuted}
@@ -253,8 +442,18 @@ const TransactionFormScreen: FC = () => {
                 : t('txForm.accountLabel')}
             </Text>
             <View style={styles.rowValueWrap}>
-              <Text style={[styles.rowValue, { color: palette.text }]}>
-                {selectedAccountObj.name}
+              <Text
+                style={[
+                  styles.rowValue,
+                  {
+                    color: selectedAccountObj
+                      ? palette.text
+                      : palette.textMuted,
+                  },
+                ]}>
+                {selectedAccountObj
+                  ? selectedAccountObj.name.replace(/\n/g, '')
+                  : t('txForm.selectPlaceholder')}
               </Text>
               <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
             </View>
@@ -274,8 +473,18 @@ const TransactionFormScreen: FC = () => {
                 {t('txForm.toAccountLabel')}
               </Text>
               <View style={styles.rowValueWrap}>
-                <Text style={[styles.rowValue, { color: palette.text }]}>
-                  {selectedToAccountObj.name}
+                <Text
+                  style={[
+                    styles.rowValue,
+                    {
+                      color: selectedToAccountObj
+                        ? palette.text
+                        : palette.textMuted,
+                    },
+                  ]}>
+                  {selectedToAccountObj
+                    ? selectedToAccountObj.name.replace(/\n/g, '')
+                    : t('txForm.selectPlaceholder')}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
               </View>
@@ -293,19 +502,31 @@ const TransactionFormScreen: FC = () => {
                   : t('txForm.incomeCategoryLabel')}
               </Text>
               <View style={styles.rowValueWrap}>
-                <View
+                {selectedCategoryObj && (
+                  <View
+                    style={[
+                      styles.catMiniIcon,
+                      { backgroundColor: selectedCategoryObj.color + '20' },
+                    ]}>
+                    <Ionicons
+                      name={selectedCategoryObj.icon}
+                      size={16}
+                      color={selectedCategoryObj.color}
+                    />
+                  </View>
+                )}
+                <Text
                   style={[
-                    styles.catMiniIcon,
-                    { backgroundColor: selectedCategoryObj.color + '20' },
+                    styles.rowValue,
+                    {
+                      color: selectedCategoryObj
+                        ? palette.text
+                        : palette.textMuted,
+                    },
                   ]}>
-                  <Ionicons
-                    name={selectedCategoryObj.icon}
-                    size={16}
-                    color={selectedCategoryObj.color}
-                  />
-                </View>
-                <Text style={[styles.rowValue, { color: palette.text }]}>
-                  {selectedCategoryObj.name}
+                  {selectedCategoryObj
+                    ? selectedCategoryObj.name
+                    : t('txForm.selectPlaceholder')}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
               </View>
@@ -335,14 +556,18 @@ const TransactionFormScreen: FC = () => {
           {
             backgroundColor: palette.surface,
             borderTopColor: palette.border,
-            paddingBottom: Math.max(insets.bottom, 12),
+            paddingBottom: insets.bottom + 12,
           },
         ]}>
         <Pressable
+          disabled={!isDirty}
           onPress={handleSave}
           style={({ pressed }) => [
             styles.saveBtn,
-            { backgroundColor: palette.primary, opacity: pressed ? 0.85 : 1 },
+            {
+              backgroundColor: palette.primary,
+              opacity: !isDirty ? 0.4 : pressed ? 0.85 : 1,
+            },
           ]}>
           <Text style={styles.saveBtnText}>{t('common.save')}</Text>
         </Pressable>
@@ -364,15 +589,24 @@ const TransactionFormScreen: FC = () => {
               ? t('txForm.pickFromAccountTitle')
               : t('txForm.pickAccountTitle')
         }
-        accounts={ACTIVE_ACCOUNTS}
-        selectedName={
-          accountDrawerTarget === 'toAccount' ? toAccount : account
+        accounts={(() => {
+          if (type !== TRANSACTION_TYPE.transfer) return activeAccounts;
+          if (accountDrawerTarget === ACCOUNT_DRAWER_TARGET.toAccount) {
+            return activeAccounts.filter((a) => a.id !== accountId);
+          }
+          if (accountDrawerTarget === ACCOUNT_DRAWER_TARGET.account) {
+            return activeAccounts.filter((a) => a.id !== toAccountId);
+          }
+          return activeAccounts;
+        })()}
+        selectedId={
+          accountDrawerTarget === 'toAccount' ? toAccountId : accountId
         }
-        onSelect={(name) => {
+        onSelect={(id) => {
           if (accountDrawerTarget === 'toAccount') {
-            setToAccount(name);
+            setToAccountId(id);
           } else {
-            setAccount(name);
+            setAccountId(id);
           }
         }}
         onClose={() => setAccountDrawerTarget(null)}
@@ -385,9 +619,9 @@ const TransactionFormScreen: FC = () => {
             ? t('txForm.pickExpenseCategoryTitle')
             : t('txForm.pickIncomeCategoryTitle')
         }
-        categories={categories}
-        selectedName={category}
-        onSelect={setCategory}
+        categories={activeCategories}
+        selectedId={categoryId}
+        onSelect={setCategoryId}
         onClose={() => setCategoryDrawerVisible(false)}
       />
     </KeyboardAvoidingView>

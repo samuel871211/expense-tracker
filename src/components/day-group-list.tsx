@@ -1,141 +1,250 @@
 import { router } from 'expo-router';
-import { type FC, useRef } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import {
+  type FC,
+  type ReactElement,
+  type RefObject,
+  useEffect,
+  useRef,
+} from 'react';
+import {
+  FlatList,
+  Platform,
+  type StyleProp,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
 
 import { TransactionRow } from '@/components/transaction-row';
 import { usePalette } from '@/constants/palette';
-import { formatCurrency, MockDayGroup } from '@/data/mock';
+import type { DayGroup, TransactionItem } from '@/db/types';
 import { t } from '@/i18n';
+import { formatCurrency } from '@/utils/format';
+
+const ROW_KIND = {
+  header: 'header',
+  item: 'item',
+} as const;
+
+export type DayListRow =
+  | {
+      kind: typeof ROW_KIND.header;
+      key: string;
+      date: string;
+      dateLabel: string;
+      dayIncome: number;
+      dayExpense: number;
+    }
+  | {
+      kind: typeof ROW_KIND.item;
+      key: string;
+      item: TransactionItem;
+      isFirstInDay: boolean;
+      isLastInDay: boolean;
+    };
+
+export interface ScrollTarget {
+  id: string;
+  key: string;
+}
 
 interface DayGroupListProps {
-  groups: readonly MockDayGroup[];
+  groups: readonly DayGroup[];
+  listRef?: RefObject<FlatList<DayListRow> | null>;
+  ListHeaderComponent?: ReactElement;
+  style?: StyleProp<ViewStyle>;
+  contentContainerStyle?: StyleProp<ViewStyle>;
   highlightedId?: string | null;
-  onItemLayout?: (itemId: string, yInList: number) => void;
+  scrollTarget?: ScrollTarget | null;
+  emptyText?: string;
+  keyboardShouldPersistTaps?: 'always' | 'never' | 'handled';
+}
+
+function flattenDayGroups(groups: readonly DayGroup[]): DayListRow[] {
+  const rows: DayListRow[] = [];
+  for (const group of groups) {
+    rows.push({
+      kind: ROW_KIND.header,
+      key: `h-${group.date}`,
+      date: group.date,
+      dateLabel: group.dateLabel,
+      dayIncome: group.dayIncome,
+      dayExpense: group.dayExpense,
+    });
+    const total = group.items.length;
+    for (let i = 0; i < total; i += 1) {
+      const item = group.items[i];
+      rows.push({
+        kind: ROW_KIND.item,
+        key: `tx-${item.id}`,
+        item,
+        isFirstInDay: i === 0,
+        isLastInDay: i === total - 1,
+      });
+    }
+  }
+  return rows;
 }
 
 export const DayGroupList: FC<DayGroupListProps> = ({
   groups,
+  listRef,
+  ListHeaderComponent,
+  style,
+  contentContainerStyle,
   highlightedId = null,
-  onItemLayout,
+  scrollTarget = null,
+  emptyText,
+  keyboardShouldPersistTaps = 'handled',
 }) => {
   const palette = usePalette();
-  const sectionYRef = useRef<Record<string, number>>({});
-  const cardYRef = useRef<Record<string, number>>({});
-  const itemLocalYRef = useRef<Record<string, Record<string, number>>>({});
+  const internalRef = useRef<FlatList<DayListRow>>(null);
+  const activeRef = listRef ?? internalRef;
+  const lastHandledKeyRef = useRef<string | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  function reportGroupLayouts(dateLabel: string) {
-    const sectionY = sectionYRef.current[dateLabel];
-    const cardY = cardYRef.current[dateLabel];
-    const itemsMap = itemLocalYRef.current[dateLabel];
-    if (sectionY === undefined || cardY === undefined || !itemsMap) return;
+  const rows = flattenDayGroups(groups);
 
-    for (const [itemId, localY] of Object.entries(itemsMap)) {
-      onItemLayout?.(itemId, sectionY + cardY + localY);
+  // 元件卸載時清除 scrollToIndex 重試 timer，避免卸載後操作列表
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, []);
+
+  // 當跳轉目標或清單資料更新時，捲動 FlatList 至精準交易列（若為該日第一筆則連同日期標頭一起對齊）
+  useEffect(() => {
+    if (!scrollTarget || lastHandledKeyRef.current === scrollTarget.key) return;
+    const itemIdx = rows.findIndex(
+      (r) => r.kind === ROW_KIND.item && String(r.item.id) === scrollTarget.id,
+    );
+    if (itemIdx < 0) return;
+
+    lastHandledKeyRef.current = scrollTarget.key;
+    const row = rows[itemIdx];
+    const targetIdx =
+      row.kind === ROW_KIND.item && row.isFirstInDay && itemIdx > 0
+        ? itemIdx - 1
+        : itemIdx;
+
+    requestAnimationFrame(() => {
+      activeRef.current?.scrollToIndex({
+        index: targetIdx,
+        animated: true,
+        viewPosition: 0,
+      });
+    });
+  }, [rows, scrollTarget, activeRef]);
+
+  function renderRow({ item: row }: { item: DayListRow }) {
+    if (row.kind === ROW_KIND.header) {
+      return (
+        <View style={styles.dayHeader}>
+          <Text style={[styles.dayTitle, { color: palette.textSecondary }]}>
+            {row.dateLabel}
+          </Text>
+          <View style={styles.daySubtotals}>
+            {row.dayIncome > 0 && (
+              <Text style={[styles.daySubText, { color: palette.income }]}>
+                +{formatCurrency(row.dayIncome)}
+              </Text>
+            )}
+            {row.dayExpense > 0 && (
+              <Text style={[styles.daySubText, { color: palette.expense }]}>
+                -{formatCurrency(row.dayExpense)}
+              </Text>
+            )}
+          </View>
+        </View>
+      );
     }
-  }
 
-  if (groups.length === 0) {
+    const itemIdStr = String(row.item.id);
     return (
-      <View style={styles.emptyWrap}>
-        <Text style={[styles.emptyText, { color: palette.textMuted }]}>
-          {t('transactions.emptyMonth')}
-        </Text>
+      <View
+        style={[
+          styles.rowCardSlice,
+          {
+            backgroundColor: palette.surface,
+            borderColor: palette.border,
+          },
+          row.isFirstInDay && styles.rowCardFirst,
+          row.isLastInDay && styles.rowCardLast,
+        ]}>
+        <TransactionRow
+          item={row.item}
+          highlighted={highlightedId === itemIdStr}
+          onPress={() =>
+            router.push({
+              pathname: '/transaction-form',
+              params: { mode: 'edit', id: itemIdStr },
+            })
+          }
+        />
+        {!row.isLastInDay && (
+          <View
+            style={[styles.rowSeparator, { backgroundColor: palette.border }]}
+          />
+        )}
       </View>
     );
   }
 
   return (
-    <View style={styles.container}>
-      {groups.map((group) => (
-        <View
-          key={group.dateLabel}
-          style={styles.daySection}
-          onLayout={(e) => {
-            sectionYRef.current[group.dateLabel] = e.nativeEvent.layout.y;
-            reportGroupLayouts(group.dateLabel);
-          }}>
-          <View style={styles.dayHeader}>
-            <Text style={[styles.dayTitle, { color: palette.textSecondary }]}>
-              {group.dateLabel}
-            </Text>
-            <View style={styles.daySubtotals}>
-              {group.dayIncome > 0 && (
-                <Text style={[styles.daySubText, { color: palette.income }]}>
-                  {t('transactions.dayIncomePrefix')}{' '}
-                  {formatCurrency(group.dayIncome)}
-                </Text>
-              )}
-              {group.dayExpense > 0 && (
-                <Text style={[styles.daySubText, { color: palette.expense }]}>
-                  {t('transactions.dayExpensePrefix')}{' '}
-                  {formatCurrency(group.dayExpense)}
-                </Text>
-              )}
-            </View>
-          </View>
-
-          <View
-            style={[
-              styles.dayCard,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.border,
-              },
-            ]}
-            onLayout={(e) => {
-              cardYRef.current[group.dateLabel] = e.nativeEvent.layout.y;
-              reportGroupLayouts(group.dateLabel);
-            }}>
-            {group.items.map((item, idx) => (
-              <View
-                key={item.id}
-                onLayout={(e) => {
-                  if (!itemLocalYRef.current[group.dateLabel]) {
-                    itemLocalYRef.current[group.dateLabel] = {};
-                  }
-                  itemLocalYRef.current[group.dateLabel][item.id] =
-                    e.nativeEvent.layout.y;
-                  reportGroupLayouts(group.dateLabel);
-                }}>
-                <TransactionRow
-                  item={item}
-                  highlighted={highlightedId === item.id}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/transaction-form',
-                      params: { mode: 'edit', id: item.id },
-                    })
-                  }
-                />
-                {idx < group.items.length - 1 && (
-                  <View
-                    style={[
-                      styles.rowSeparator,
-                      { backgroundColor: palette.border },
-                    ]}
-                  />
-                )}
-              </View>
-            ))}
-          </View>
+    <FlatList
+      ref={activeRef}
+      data={rows}
+      keyExtractor={(row) => row.key}
+      renderItem={renderRow}
+      ListHeaderComponent={ListHeaderComponent}
+      ListHeaderComponentStyle={
+        ListHeaderComponent ? styles.headerSpacing : undefined
+      }
+      ListEmptyComponent={
+        <View style={styles.emptyWrap}>
+          <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+            {emptyText ?? t('transactions.emptyMonth')}
+          </Text>
         </View>
-      ))}
-    </View>
+      }
+      style={style}
+      contentContainerStyle={contentContainerStyle}
+      keyboardShouldPersistTaps={keyboardShouldPersistTaps}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={14}
+      maxToRenderPerBatch={12}
+      updateCellsBatchingPeriod={30}
+      windowSize={7}
+      removeClippedSubviews={Platform.OS === 'android'}
+      onScrollToIndexFailed={(info) => {
+        activeRef.current?.scrollToOffset({
+          offset: info.averageItemLength * info.index,
+          animated: false,
+        });
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = setTimeout(() => {
+          activeRef.current?.scrollToIndex({
+            index: info.index,
+            animated: true,
+            viewPosition: 0,
+          });
+        }, 120);
+      }}
+    />
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    gap: 16,
-  },
-  daySection: {
-    gap: 6,
+  headerSpacing: {
+    marginBottom: 16,
   },
   dayHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
+    marginBottom: 6,
   },
   dayTitle: {
     fontSize: 13,
@@ -150,10 +259,21 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  dayCard: {
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+  rowCardSlice: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+  },
+  rowCardFirst: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  rowCardLast: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    marginBottom: 16,
   },
   rowSeparator: {
     height: StyleSheet.hairlineWidth,

@@ -3,10 +3,11 @@ import type { FC } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { usePalette } from '@/constants/palette';
-import { formatCurrency, MockTransaction, TRANSACTION_TYPE } from '@/data/mock';
+import { TRANSACTION_TYPE, type TransactionItem } from '@/db/types';
+import { formatCurrency } from '@/utils/format';
 
 interface TransactionRowProps {
-  item: MockTransaction;
+  item: TransactionItem;
   showDate?: boolean;
   highlighted?: boolean;
   onPress?: () => void;

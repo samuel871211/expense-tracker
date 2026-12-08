@@ -24,7 +24,14 @@ export const MonthBar: FC<MonthBarProps> = ({
     : 'rgba(0, 0, 0, 0.12)';
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: palette.headerBg,
+          borderBottomColor: palette.border,
+        },
+      ]}>
       <View style={styles.leftPlaceholder} />
       <View style={styles.monthSelector}>
         <Pressable
@@ -67,6 +74,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   leftPlaceholder: {
     width: 36,

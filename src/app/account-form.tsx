@@ -1,6 +1,9 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { type FC, useState } from 'react';
+import { useSQLiteContext } from 'expo-sqlite';
+import { type FC, useEffect, useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -15,41 +18,171 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSnackbar } from '@/components/snackbar-provider';
 import { usePalette } from '@/constants/palette';
-import { ACCOUNT_TYPE, AccountType } from '@/data/mock';
+import { useDataSync } from '@/db/provider';
+import {
+  countAccountTransactions,
+  createAccount,
+  deleteAccount,
+  getAccountById,
+  updateAccount,
+} from '@/db/repository';
+import { ACCOUNT_TYPE, type AccountType } from '@/db/types';
 import { t } from '@/i18n';
 
 const AccountFormScreen: FC = () => {
+  const db = useSQLiteContext();
+  const { notifyChange } = useDataSync();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const { showSnackbar } = useSnackbar();
   const params = useLocalSearchParams<{
     mode?: string;
-    name?: string;
-    type?: string;
-    initialBalance?: string;
+    id?: string;
   }>();
 
-  const isEditMode = params.mode === 'edit';
-  const [accountType, setAccountType] = useState<AccountType>(
-    params.type === ACCOUNT_TYPE.credit_card ||
-      params.type === ACCOUNT_TYPE.stock
-      ? params.type
-      : ACCOUNT_TYPE.general,
-  );
-  const [name, setName] = useState(params.name ?? '');
-  const [initialBalance, setInitialBalance] = useState(
-    params.initialBalance ?? '0',
-  );
-  const [isHidden, setIsHidden] = useState(false);
+  const editId = params.id ? Number(params.id) : null;
+  const isEditMode = params.mode === 'edit' && editId !== null && Number.isInteger(editId);
 
-  function handleSave() {
-    const label = name.trim().replace(/\n/g, '') || t('accountForm.defaultName');
-    router.back();
-    showSnackbar({
-      message: isEditMode
-        ? t('accountForm.savedUpdated', { name: label })
-        : t('accountForm.savedAdded', { name: label }),
-    });
+  const [accountType, setAccountType] = useState<AccountType>(
+    ACCOUNT_TYPE.general,
+  );
+  const [name, setName] = useState('');
+  const [initialBalance, setInitialBalance] = useState('0');
+  const [isHidden, setIsHidden] = useState(false);
+  const [canDelete, setCanDelete] = useState(false);
+  const [initialSnapshot, setInitialSnapshot] = useState<{
+    type: AccountType;
+    name: string;
+    initialBalance: string;
+    isHidden: boolean;
+  } | null>(null);
+
+  // 編輯模式掛載時從外部 SQLite 非同步載入既有帳戶資料與關聯交易筆數
+  useEffect(() => {
+    if (!isEditMode || editId === null) return;
+    let active = true;
+    Promise.all([
+      getAccountById(db, editId),
+      countAccountTransactions(db, editId),
+    ])
+      .then(([acc, txCount]) => {
+        if (!active || !acc) return;
+        setAccountType(acc.type);
+        setName(acc.name);
+        setInitialBalance(String(acc.initialBalance));
+        setIsHidden(acc.isHidden);
+        setCanDelete(txCount === 0);
+        setInitialSnapshot({
+          type: acc.type,
+          name: acc.name.trim(),
+          initialBalance: String(acc.initialBalance),
+          isHidden: acc.isHidden,
+        });
+      })
+      .catch((error) => {
+        console.error('[AccountFormScreen] 載入帳戶資料失敗', error);
+        if (active) Alert.alert(t('common.error'), t('common.loadError'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, isEditMode, editId]);
+
+  const isDirty = (() => {
+    if (!isEditMode) return true;
+    if (!initialSnapshot) return false;
+    const normalizedBalance = initialBalance.trim().replace(/,/g, '') || '0';
+    return (
+      accountType !== initialSnapshot.type ||
+      name.trim() !== initialSnapshot.name ||
+      normalizedBalance !== initialSnapshot.initialBalance ||
+      isHidden !== initialSnapshot.isHidden
+    );
+  })();
+
+  async function handleSave() {
+    const trimmedName = name.trim();
+    if (trimmedName.length === 0) {
+      Alert.alert(t('common.error'), t('accountForm.nameRequired'));
+      return;
+    }
+
+    const cleanedBalance = initialBalance.trim().replace(/,/g, '');
+    if (cleanedBalance !== '' && !/^-?\d+$/.test(cleanedBalance)) {
+      Alert.alert(t('common.error'), t('accountForm.balanceInvalid'));
+      return;
+    }
+    const parsedBalance = cleanedBalance === '' ? 0 : Number(cleanedBalance);
+    if (!Number.isSafeInteger(parsedBalance)) {
+      Alert.alert(t('common.error'), t('accountForm.balanceInvalid'));
+      return;
+    }
+
+    try {
+      if (isEditMode && editId !== null) {
+        await updateAccount({
+          db,
+          id: editId,
+          name: trimmedName,
+          type: accountType,
+          initialBalance: parsedBalance,
+          isHidden,
+        });
+      } else {
+        await createAccount({
+          db,
+          name: trimmedName,
+          type: accountType,
+          initialBalance: parsedBalance,
+        });
+      }
+      notifyChange();
+      const label = trimmedName.replace(/\n/g, '');
+      router.back();
+      showSnackbar({
+        message: isEditMode
+          ? t('accountForm.savedUpdated', { name: label })
+          : t('accountForm.savedAdded', { name: label }),
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      if (msg.includes('UNIQUE')) {
+        Alert.alert(t('common.error'), t('accountForm.nameDuplicate'));
+      } else {
+        Alert.alert(t('common.error'), msg || t('common.error'));
+      }
+    }
+  }
+
+  function handleDelete() {
+    if (!isEditMode || editId === null || !canDelete) return;
+    const label = name.trim().replace(/\n/g, '');
+    Alert.alert(
+      t('accountForm.deleteDialogTitle'),
+      t('accountForm.deleteDialogMessage', { name: label }),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteAccount(db, editId);
+              notifyChange();
+              router.back();
+              showSnackbar({
+                message: t('accountForm.deletedSnackbar', { name: label }),
+              });
+            } catch (error) {
+              Alert.alert(
+                t('common.error'),
+                error instanceof Error ? error.message : t('common.error'),
+              );
+            }
+          },
+        },
+      ],
+    );
   }
 
   return (
@@ -61,6 +194,17 @@ const AccountFormScreen: FC = () => {
           title: isEditMode
             ? t('accountForm.editTitle')
             : t('accountForm.addTitle'),
+          headerRight: canDelete
+            ? () => (
+                <Pressable onPress={handleDelete} hitSlop={10}>
+                  <Ionicons
+                    name="trash-outline"
+                    size={21}
+                    color={palette.expense}
+                  />
+                </Pressable>
+              )
+            : undefined,
         }}
       />
 
@@ -143,7 +287,7 @@ const AccountFormScreen: FC = () => {
             <TextInput
               value={initialBalance}
               onChangeText={setInitialBalance}
-              keyboardType="numeric"
+              keyboardType="numbers-and-punctuation"
               placeholder="0"
               placeholderTextColor={palette.textMuted}
               style={[styles.amountInput, { color: palette.text }]}
@@ -184,14 +328,18 @@ const AccountFormScreen: FC = () => {
           {
             backgroundColor: palette.surface,
             borderTopColor: palette.border,
-            paddingBottom: Math.max(insets.bottom, 12),
+            paddingBottom: insets.bottom + 12,
           },
         ]}>
         <Pressable
+          disabled={!isDirty}
           onPress={handleSave}
           style={({ pressed }) => [
             styles.saveBtn,
-            { backgroundColor: palette.primary, opacity: pressed ? 0.85 : 1 },
+            {
+              backgroundColor: palette.primary,
+              opacity: !isDirty ? 0.4 : pressed ? 0.85 : 1,
+            },
           ]}>
           <Text style={styles.saveBtnText}>{t('common.save')}</Text>
         </Pressable>

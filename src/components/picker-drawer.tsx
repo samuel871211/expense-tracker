@@ -10,8 +10,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { getAccountTypeVisual } from '@/constants/icons';
 import { useIsDark, usePalette } from '@/constants/palette';
-import { ACCOUNT_TYPE, MockAccount, MockCategory } from '@/data/mock';
+import { ACCOUNT_TYPE, type Account, type AccountType, type Category } from '@/db/types';
 import { t } from '@/i18n';
 
 const CLOSE_DELAY_MS = 140;
@@ -19,6 +20,7 @@ const CLOSE_DELAY_MS = 140;
 function useDelayedClose(onClose: () => void) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // 元件卸載時清除延遲關閉抽屜的 timer，避免卸載後仍觸發 onClose
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -36,9 +38,9 @@ function useDelayedClose(onClose: () => void) {
 interface AccountPickerDrawerProps {
   visible: boolean;
   title: string;
-  accounts: readonly MockAccount[];
-  selectedName: string;
-  onSelect: (accountName: string) => void;
+  accounts: readonly Account[];
+  selectedId: number | null;
+  onSelect: (accountId: number) => void;
   onClose: () => void;
 }
 
@@ -46,7 +48,7 @@ export const AccountPickerDrawer: FC<AccountPickerDrawerProps> = ({
   visible,
   title,
   accounts,
-  selectedName,
+  selectedId,
   onSelect,
   onClose,
 }) => {
@@ -59,54 +61,70 @@ export const AccountPickerDrawer: FC<AccountPickerDrawerProps> = ({
   const stock = accounts.filter((a) => a.type === ACCOUNT_TYPE.stock);
   const credit = accounts.filter((a) => a.type === ACCOUNT_TYPE.credit_card);
 
-  function renderGroup(groupTitle: string, list: readonly MockAccount[]) {
+  function renderGroup(params: {
+    groupTitle: string;
+    list: readonly Account[];
+    type: AccountType;
+  }) {
+    const { groupTitle, list, type } = params;
+    const { icon, color: accentColor } = getAccountTypeVisual(type, palette);
     return (
-    <View style={styles.group}>
-      <Text style={[styles.groupTitle, { color: palette.textSecondary }]}>
-        {groupTitle}
-      </Text>
-      <View style={styles.gridRow}>
-        {list.map((acc) => {
-          const active = acc.name === selectedName;
-          return (
-            <View key={acc.id} style={styles.threeColItem}>
-              <Pressable
-                onPress={() => {
-                  onSelect(acc.name);
-                  closeWithDelay();
-                }}
-                android_ripple={{
-                  color: isDark
-                    ? 'rgba(255, 255, 255, 0.2)'
-                    : palette.primary + '33',
-                  borderless: false,
-                  foreground: true,
-                }}
-                style={({ pressed }) => [
-                  styles.accountCell,
-                  {
-                    backgroundColor: active
-                      ? palette.primarySoft
-                      : palette.background,
-                    borderColor: active ? palette.primary : palette.border,
-                    transform: [{ scale: pressed ? 0.94 : 1 }],
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.accountCellLabel,
-                    { color: active ? palette.primary : palette.text },
-                  ]}
-                  maxFontSizeMultiplier={1.15}
-                  numberOfLines={2}>
-                  {acc.name}
-                </Text>
-              </Pressable>
-            </View>
-          );
-        })}
+      <View style={styles.group}>
+        <View style={styles.groupHeader}>
+          <Ionicons name={icon} size={15} color={accentColor} />
+          <Text style={[styles.groupTitle, { color: palette.textSecondary }]}>
+            {groupTitle}
+          </Text>
+        </View>
+        <View style={styles.gridRow}>
+          {list.map((acc) => {
+            const active = acc.id === selectedId;
+            return (
+              <View key={acc.id} style={styles.threeColItem}>
+                <Pressable
+                  onPress={() => {
+                    onSelect(acc.id);
+                    closeWithDelay();
+                  }}
+                  android_ripple={{
+                    color: isDark
+                      ? 'rgba(255, 255, 255, 0.2)'
+                      : accentColor + '33',
+                    borderless: false,
+                    foreground: true,
+                  }}
+                  style={({ pressed }) => [
+                    styles.accountCell,
+                    {
+                      backgroundColor: active
+                        ? accentColor + '1C'
+                        : palette.background,
+                      borderColor: active ? accentColor : palette.border,
+                      transform: [{ scale: pressed ? 0.94 : 1 }],
+                    },
+                  ]}>
+                  <View
+                    style={[
+                      styles.accountIconWrap,
+                      { backgroundColor: accentColor + '1A' },
+                    ]}>
+                    <Ionicons name={icon} size={16} color={accentColor} />
+                  </View>
+                  <Text
+                    style={[
+                      styles.accountCellLabel,
+                      { color: active ? accentColor : palette.text },
+                    ]}
+                    maxFontSizeMultiplier={1.15}
+                    numberOfLines={2}>
+                    {acc.name}
+                  </Text>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
       </View>
-    </View>
     );
   }
 
@@ -143,9 +161,24 @@ export const AccountPickerDrawer: FC<AccountPickerDrawerProps> = ({
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}>
-            {general.length > 0 && renderGroup(t('accounts.generalGroup'), general)}
-            {stock.length > 0 && renderGroup(t('accounts.stockGroup'), stock)}
-            {credit.length > 0 && renderGroup(t('accounts.creditCardGroup'), credit)}
+            {general.length > 0 &&
+              renderGroup({
+                groupTitle: t('accounts.generalGroup'),
+                list: general,
+                type: ACCOUNT_TYPE.general,
+              })}
+            {stock.length > 0 &&
+              renderGroup({
+                groupTitle: t('accounts.stockGroup'),
+                list: stock,
+                type: ACCOUNT_TYPE.stock,
+              })}
+            {credit.length > 0 &&
+              renderGroup({
+                groupTitle: t('accounts.creditCardGroup'),
+                list: credit,
+                type: ACCOUNT_TYPE.credit_card,
+              })}
           </ScrollView>
         </View>
       </View>
@@ -156,9 +189,9 @@ export const AccountPickerDrawer: FC<AccountPickerDrawerProps> = ({
 interface CategoryPickerDrawerProps {
   visible: boolean;
   title: string;
-  categories: readonly MockCategory[];
-  selectedName: string;
-  onSelect: (categoryName: string) => void;
+  categories: readonly Category[];
+  selectedId: number | null;
+  onSelect: (categoryId: number) => void;
   onClose: () => void;
 }
 
@@ -166,7 +199,7 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
   visible,
   title,
   categories,
-  selectedName,
+  selectedId,
   onSelect,
   onClose,
 }) => {
@@ -209,12 +242,12 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
             showsVerticalScrollIndicator={false}>
             <View style={styles.gridRow}>
               {categories.map((cat) => {
-                const active = cat.name === selectedName;
+                const active = cat.id === selectedId;
                 return (
                   <View key={cat.id} style={styles.fourColItem}>
                     <Pressable
                       onPress={() => {
-                        onSelect(cat.name);
+                        onSelect(cat.id);
                         closeWithDelay();
                       }}
                       android_ripple={{
@@ -314,12 +347,17 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   group: {
+    gap: 8,
+  },
+  groupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
+    paddingHorizontal: 4,
   },
   groupTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    paddingHorizontal: 4,
+    fontSize: 13,
+    fontWeight: '700',
   },
   gridRow: {
     flexDirection: 'row',
@@ -336,18 +374,28 @@ const styles = StyleSheet.create({
   },
   accountCell: {
     width: '100%',
-    height: 52,
+    height: 88,
     paddingHorizontal: 6,
-    borderRadius: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 5,
     overflow: 'hidden',
   },
+  accountIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   accountCellLabel: {
-    fontSize: 13,
-    lineHeight: 17,
-    fontWeight: '600',
+    width: '100%',
+    fontSize: 15,
+    lineHeight: 19,
+    fontWeight: '700',
     textAlign: 'center',
   },
   gridCell: {
@@ -369,6 +417,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cellLabel: {
+    width: '100%',
     fontSize: 12,
     fontWeight: '600',
     textAlign: 'center',

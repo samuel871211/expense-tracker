@@ -1,18 +1,24 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { type FC, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSQLiteContext } from 'expo-sqlite';
+import { type ComponentRef, type FC, useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { getAccountTypeVisual } from '@/constants/icons';
 import { useIsDark, usePalette } from '@/constants/palette';
-import {
-  ACCOUNT_TYPE,
-  AccountType,
-  formatCurrency,
-  MOCK_ACCOUNTS,
-  MockAccount,
-} from '@/data/mock';
+import { useDataSync } from '@/db/provider';
+import { getAccountsWithBalances, reorderAccounts } from '@/db/repository';
+import { ACCOUNT_TYPE, type Account, type AccountType } from '@/db/types';
 import { t } from '@/i18n';
+import { formatCurrency } from '@/utils/format';
 
 const SORT_DIRECTION = {
   up: -1,
@@ -22,14 +28,32 @@ const SORT_DIRECTION = {
 type SortDirection = (typeof SORT_DIRECTION)[keyof typeof SORT_DIRECTION];
 
 const AccountsScreen: FC = () => {
+  const db = useSQLiteContext();
+  const { version, notifyChange } = useDataSync();
   const palette = usePalette();
   const isDark = useIsDark();
-  const [accounts, setAccounts] = useState<MockAccount[]>(() => [
-    ...MOCK_ACCOUNTS,
-  ]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [showHidden, setShowHidden] = useState(false);
   const [isSorting, setIsSorting] = useState(false);
-  const [activeSortId, setActiveSortId] = useState<string | null>(null);
+  const [activeSortId, setActiveSortId] = useState<number | null>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const sectionYRef = useRef<Partial<Record<AccountType, number>>>({});
+
+  // 與外部 SQLite 同步：掛載或資料異動時非同步重新查詢帳戶與即時餘額
+  useEffect(() => {
+    let active = true;
+    getAccountsWithBalances(db)
+      .then((rows) => {
+        if (active) setAccounts(rows);
+      })
+      .catch((error) => {
+        console.error('[AccountsScreen] 載入帳戶失敗', error);
+        if (active) Alert.alert(t('common.error'), t('common.loadError'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, version]);
 
   const hiddenCount = accounts.filter((a) => a.isHidden).length;
   const visibleAccounts = accounts.filter((a) => showHidden || !a.isHidden);
@@ -56,29 +80,64 @@ const AccountsScreen: FC = () => {
 
   function moveAccount(params: {
     type: AccountType;
-    id: string;
+    id: number;
     direction: SortDirection;
   }) {
     const { type, id, direction } = params;
     setActiveSortId(id);
-    setAccounts((prev) => {
-      const sameTypeIds = prev
-        .filter((a) => a.type === type && (showHidden || !a.isHidden))
-        .map((a) => a.id);
-      const pos = sameTypeIds.indexOf(id);
-      const swapPos = pos + direction;
-      if (pos < 0 || swapPos < 0 || swapPos >= sameTypeIds.length) return prev;
 
-      const idxA = prev.findIndex((a) => a.id === sameTypeIds[pos]);
-      const idxB = prev.findIndex((a) => a.id === sameTypeIds[swapPos]);
-      const next = [...prev];
-      [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
-      return next;
+    const sameTypeIds = accounts
+      .filter((a) => a.type === type && (showHidden || !a.isHidden))
+      .map((a) => a.id);
+    const pos = sameTypeIds.indexOf(id);
+    const swapPos = pos + direction;
+    if (pos < 0 || swapPos < 0 || swapPos >= sameTypeIds.length) return;
+
+    const idxA = accounts.findIndex((a) => a.id === sameTypeIds[pos]);
+    const idxB = accounts.findIndex((a) => a.id === sameTypeIds[swapPos]);
+    const next = [...accounts];
+    [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
+
+    setAccounts(next);
+    reorderAccounts(
+      db,
+      next.map((a) => a.id),
+    )
+      .then(notifyChange)
+      .catch((error) => {
+        console.error('[AccountsScreen] 儲存帳戶排序失敗', error);
+        Alert.alert(t('common.error'), t('common.loadError'));
+        notifyChange();
+      });
+  }
+
+  function toggleSortMode() {
+    if (isSorting) {
+      setIsSorting(false);
+      setActiveSortId(null);
+      return;
+    }
+    setIsSorting(true);
+  }
+
+  function openEditFromManageMode(id: number) {
+    router.push({
+      pathname: '/account-form',
+      params: {
+        mode: 'edit',
+        id: String(id),
+      },
     });
   }
 
+  function scrollToSection(type: AccountType) {
+    const y = sectionYRef.current[type];
+    if (y === undefined) return;
+    scrollRef.current?.scrollTo({ y: Math.max(y - 8, 0), animated: true });
+  }
+
   function renderAccountRow(params: {
-    account: MockAccount;
+    account: Account;
     idx: number;
     totalInGroup: number;
   }) {
@@ -101,6 +160,14 @@ const AccountsScreen: FC = () => {
       if (account.isHidden) return palette.textMuted;
       return palette.text;
     })();
+    const { icon: typeIcon, color: typeColor } = getAccountTypeVisual(
+      account.type,
+      palette,
+    );
+    const iconTint = account.isHidden ? palette.textMuted : typeColor;
+    const iconBg = account.isHidden
+      ? palette.surfaceSecondary
+      : typeColor + '1A';
 
     return (
       <View key={account.id}>
@@ -113,8 +180,8 @@ const AccountsScreen: FC = () => {
                 pathname: '/filtered-transactions',
                 params: {
                   mode: 'account',
+                  accountId: String(account.id),
                   title: account.name,
-                  amount: String(account.balance),
                 },
               });
             }
@@ -125,9 +192,7 @@ const AccountsScreen: FC = () => {
                 pathname: '/account-form',
                 params: {
                   mode: 'edit',
-                  name: account.name,
-                  type: account.type,
-                  initialBalance: String(account.initialBalance),
+                  id: String(account.id),
                 },
               });
             }
@@ -142,6 +207,9 @@ const AccountsScreen: FC = () => {
             },
             { opacity: !isSorting && pressed ? 0.72 : 1 },
           ]}>
+          <View style={[styles.accountIconWrap, { backgroundColor: iconBg }]}>
+            <Ionicons name={typeIcon} size={17} color={iconTint} />
+          </View>
           <View style={styles.accountBody}>
             <View style={styles.accountTitleRow}>
               <Text style={[styles.accountName, { color: nameColor }]}>
@@ -159,6 +227,27 @@ const AccountsScreen: FC = () => {
 
           {isSorting ? (
             <View style={styles.sortControls}>
+              <Pressable
+                onPress={() => openEditFromManageMode(account.id)}
+                android_ripple={{
+                  color: btnRipple,
+                  borderless: false,
+                  foreground: true,
+                }}
+                style={({ pressed }) => [
+                  styles.sortBtn,
+                  {
+                    backgroundColor: palette.primarySoft,
+                    borderColor: 'transparent',
+                    transform: [{ scale: pressed ? 0.92 : 1 }],
+                  },
+                ]}>
+                <Ionicons
+                  name="create-outline"
+                  size={19}
+                  color={palette.primary}
+                />
+              </Pressable>
               <Pressable
                 disabled={isFirst}
                 onPress={() =>
@@ -244,145 +333,244 @@ const AccountsScreen: FC = () => {
           {t('accounts.title')}
         </Text>
         <View style={styles.headerActions}>
-          <Pressable
-            onPress={() => {
-              setIsSorting((v) => {
-                if (v) setActiveSortId(null);
-                return !v;
-              });
-            }}
-            style={({ pressed }) => [
-              styles.actionBtn,
-              {
-                backgroundColor: isSorting
-                  ? palette.primary
-                  : palette.surfaceSecondary,
-                opacity: pressed ? 0.75 : 1,
-              },
-            ]}>
-            <Ionicons
-              name={isSorting ? 'checkmark' : 'swap-vertical'}
-              size={16}
-              color={isSorting ? '#FFFFFF' : palette.text}
-            />
-            <Text
-              style={[
-                styles.actionBtnText,
-                { color: isSorting ? '#FFFFFF' : palette.text },
-              ]}>
-              {isSorting ? t('common.done') : t('common.sort')}
-            </Text>
-          </Pressable>
-
-          {!isSorting && (
+          {accounts.length > 0 && (
             <Pressable
-              onPress={() => router.push('/account-form')}
+              onPress={toggleSortMode}
               style={({ pressed }) => [
                 styles.actionBtn,
-                { backgroundColor: palette.primarySoft, opacity: pressed ? 0.75 : 1 },
+                {
+                  backgroundColor: isSorting
+                    ? palette.primary
+                    : palette.surfaceSecondary,
+                  opacity: pressed ? 0.75 : 1,
+                },
               ]}>
-              <Ionicons name="add" size={17} color={palette.primary} />
-              <Text style={[styles.actionBtnText, { color: palette.primary }]}>
-                {t('common.add')}
+              <Ionicons
+                name="options-outline"
+                size={16}
+                color={isSorting ? '#FFFFFF' : palette.text}
+              />
+              <Text
+                style={[
+                  styles.actionBtnText,
+                  { color: isSorting ? '#FFFFFF' : palette.text },
+                ]}>
+                {t('common.manage')}
               </Text>
             </Pressable>
           )}
+
+          <Pressable
+            onPress={() => router.push('/account-form')}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { backgroundColor: palette.primarySoft, opacity: pressed ? 0.75 : 1 },
+            ]}>
+            <Ionicons name="add" size={17} color={palette.primary} />
+            <Text style={[styles.actionBtnText, { color: palette.primary }]}>
+              {t('common.add')}
+            </Text>
+          </Pressable>
         </View>
       </View>
 
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
         {/* Net Worth Hero Card */}
         {!isSorting && (
           <View style={[styles.heroCard, { backgroundColor: palette.primary }]}>
-            <Text style={styles.heroCaption}>{t('accounts.netWorth')}</Text>
-            <Text style={styles.heroAmount}>{formatCurrency(netWorth)}</Text>
+            <View style={styles.heroStatsList}>
+              <Pressable
+                disabled={generalAccounts.length === 0}
+                onPress={() => scrollToSection(ACCOUNT_TYPE.general)}
+                style={({ pressed }) => [
+                  styles.heroStatRow,
+                  { opacity: pressed ? 0.65 : 1 },
+                ]}>
+                <View style={styles.heroStatLabelWrap}>
+                  <Text style={styles.heroStatLabel}>
+                    {t('accounts.generalGroup')}
+                  </Text>
+                  {generalAccounts.length > 0 && (
+                    <Ionicons
+                      name="chevron-down"
+                      size={13}
+                      color="rgba(255,255,255,0.68)"
+                    />
+                  )}
+                </View>
+                <View style={styles.heroStatRight}>
+                  <Text style={styles.heroStatOperator} />
+                  <Text style={styles.heroStatValue}>
+                    {formatCurrency(totalGeneral)}
+                  </Text>
+                </View>
+              </Pressable>
+              <Pressable
+                disabled={stockAccounts.length === 0}
+                onPress={() => scrollToSection(ACCOUNT_TYPE.stock)}
+                style={({ pressed }) => [
+                  styles.heroStatRow,
+                  { opacity: pressed ? 0.65 : 1 },
+                ]}>
+                <View style={styles.heroStatLabelWrap}>
+                  <Text style={styles.heroStatLabel}>
+                    {t('accounts.stockGroup')}
+                  </Text>
+                  {stockAccounts.length > 0 && (
+                    <Ionicons
+                      name="chevron-down"
+                      size={13}
+                      color="rgba(255,255,255,0.68)"
+                    />
+                  )}
+                </View>
+                <View style={styles.heroStatRight}>
+                  <Text style={styles.heroStatOperator}>
+                    {totalStock < 0 ? '−' : '+'}
+                  </Text>
+                  <Text style={styles.heroStatValue}>
+                    {formatCurrency(Math.abs(totalStock))}
+                  </Text>
+                </View>
+              </Pressable>
+              <Pressable
+                disabled={creditAccounts.length === 0}
+                onPress={() => scrollToSection(ACCOUNT_TYPE.credit_card)}
+                style={({ pressed }) => [
+                  styles.heroStatRow,
+                  { opacity: pressed ? 0.65 : 1 },
+                ]}>
+                <View style={styles.heroStatLabelWrap}>
+                  <Text style={styles.heroStatLabel}>
+                    {t('accounts.creditCardGroup')}
+                  </Text>
+                  {creditAccounts.length > 0 && (
+                    <Ionicons
+                      name="chevron-down"
+                      size={13}
+                      color="rgba(255,255,255,0.68)"
+                    />
+                  )}
+                </View>
+                <View style={styles.heroStatRight}>
+                  <Text style={styles.heroStatOperator}>
+                    {totalDebt < 0 ? '−' : '+'}
+                  </Text>
+                  <Text style={styles.heroStatValue}>
+                    {formatCurrency(Math.abs(totalDebt))}
+                  </Text>
+                </View>
+              </Pressable>
+            </View>
 
             <View style={styles.heroDivider} />
 
-            <View style={styles.heroStatsList}>
-              <View style={styles.heroStatRow}>
-                <Text style={styles.heroStatLabel}>
-                  {t('accounts.generalGroup')}
-                </Text>
-                <Text style={styles.heroStatValue}>
-                  {formatCurrency(totalGeneral)}
-                </Text>
-              </View>
-              <View style={styles.heroStatRow}>
-                <Text style={styles.heroStatLabel}>
-                  {t('accounts.stockGroup')}
-                </Text>
-                <Text style={styles.heroStatValue}>
-                  {formatCurrency(totalStock)}
-                </Text>
-              </View>
-              <View style={styles.heroStatRow}>
-                <Text style={styles.heroStatLabel}>
-                  {t('accounts.creditCardGroup')}
-                </Text>
-                <Text style={styles.heroStatValue}>
-                  {formatCurrency(totalDebt)}
-                </Text>
-              </View>
+            <View style={styles.heroTotalRow}>
+              <Text style={styles.heroCaption}>{t('accounts.netWorth')}</Text>
+              <Text style={styles.heroAmount}>{formatCurrency(netWorth)}</Text>
             </View>
           </View>
         )}
 
-        {/* General Accounts */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-              {t('accounts.generalGroup')}
+        {accounts.length === 0 && (
+          <View style={styles.emptyWrap}>
+            <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+              {t('accounts.emptyAll')}
             </Text>
           </View>
-          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            {generalAccounts.map((acc, idx) =>
-              renderAccountRow({
-                account: acc,
-                idx,
-                totalInGroup: generalAccounts.length,
-              }),
-            )}
+        )}
+
+        {/* General Accounts */}
+        {generalAccounts.length > 0 && (
+          <View
+            style={styles.section}
+            onLayout={(e) => {
+              sectionYRef.current[ACCOUNT_TYPE.general] =
+                e.nativeEvent.layout.y;
+            }}>
+            <View style={styles.sectionHeader}>
+              <Ionicons
+                name={getAccountTypeVisual(ACCOUNT_TYPE.general, palette).icon}
+                size={15}
+                color={getAccountTypeVisual(ACCOUNT_TYPE.general, palette).color}
+              />
+              <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
+                {t('accounts.generalGroup')}
+              </Text>
+            </View>
+            <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+              {generalAccounts.map((acc, idx) =>
+                renderAccountRow({
+                  account: acc,
+                  idx,
+                  totalInGroup: generalAccounts.length,
+                }),
+              )}
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Stock Accounts */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-              {t('accounts.stockGroup')}
-            </Text>
+        {stockAccounts.length > 0 && (
+          <View
+            style={styles.section}
+            onLayout={(e) => {
+              sectionYRef.current[ACCOUNT_TYPE.stock] = e.nativeEvent.layout.y;
+            }}>
+            <View style={styles.sectionHeader}>
+              <Ionicons
+                name={getAccountTypeVisual(ACCOUNT_TYPE.stock, palette).icon}
+                size={15}
+                color={getAccountTypeVisual(ACCOUNT_TYPE.stock, palette).color}
+              />
+              <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
+                {t('accounts.stockGroup')}
+              </Text>
+            </View>
+            <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+              {stockAccounts.map((acc, idx) =>
+                renderAccountRow({
+                  account: acc,
+                  idx,
+                  totalInGroup: stockAccounts.length,
+                }),
+              )}
+            </View>
           </View>
-          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            {stockAccounts.map((acc, idx) =>
-              renderAccountRow({
-                account: acc,
-                idx,
-                totalInGroup: stockAccounts.length,
-              }),
-            )}
-          </View>
-        </View>
+        )}
 
         {/* Credit Card Accounts */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-              {t('accounts.creditCardGroup')}
-            </Text>
+        {creditAccounts.length > 0 && (
+          <View
+            style={styles.section}
+            onLayout={(e) => {
+              sectionYRef.current[ACCOUNT_TYPE.credit_card] =
+                e.nativeEvent.layout.y;
+            }}>
+            <View style={styles.sectionHeader}>
+              <Ionicons
+                name={getAccountTypeVisual(ACCOUNT_TYPE.credit_card, palette).icon}
+                size={15}
+                color={getAccountTypeVisual(ACCOUNT_TYPE.credit_card, palette).color}
+              />
+              <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
+                {t('accounts.creditCardGroup')}
+              </Text>
+            </View>
+            <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+              {creditAccounts.map((acc, idx) =>
+                renderAccountRow({
+                  account: acc,
+                  idx,
+                  totalInGroup: creditAccounts.length,
+                }),
+              )}
+            </View>
           </View>
-          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            {creditAccounts.map((acc, idx) =>
-              renderAccountRow({
-                account: acc,
-                idx,
-                totalInGroup: creditAccounts.length,
-              }),
-            )}
-          </View>
-        </View>
+        )}
 
         {/* Show Hidden Toggle */}
         {hiddenCount > 0 && (
@@ -450,21 +638,25 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   heroCaption: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 13,
-    fontWeight: '600',
+    color: 'rgba(255,255,255,0.92)',
+    fontSize: 15,
+    fontWeight: '700',
   },
   heroAmount: {
     color: '#FFFFFF',
-    fontSize: 30,
+    fontSize: 26,
     fontWeight: '800',
-    marginTop: 4,
     fontVariant: ['tabular-nums'],
   },
+  heroTotalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   heroDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    marginVertical: 14,
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.35)',
+    marginVertical: 12,
   },
   heroStatsList: {
     gap: 8,
@@ -473,6 +665,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingVertical: 2,
+  },
+  heroStatLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  heroStatRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  heroStatOperator: {
+    width: 14,
+    textAlign: 'center',
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 15,
+    fontWeight: '700',
   },
   heroStatLabel: {
     color: 'rgba(255,255,255,0.82)',
@@ -489,17 +699,25 @@ const styles = StyleSheet.create({
   },
   sectionHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 4,
   },
   sectionTitle: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   card: {
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+  },
+  accountIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   accountRow: {
     flexDirection: 'row',
@@ -565,5 +783,12 @@ const styles = StyleSheet.create({
   hiddenToggleText: {
     fontSize: 13,
     fontWeight: '500',
+  },
+  emptyWrap: {
+    paddingVertical: 32,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 14,
   },
 });

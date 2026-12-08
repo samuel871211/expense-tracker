@@ -1,30 +1,47 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { type FC, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSQLiteContext } from 'expo-sqlite';
+import { type FC, useEffect, useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { DonutChart, DonutSlice } from '@/components/donut-chart';
 import { MonthBar } from '@/components/month-bar';
 import { usePalette } from '@/constants/palette';
+import { useDataSync } from '@/db/provider';
+import { getMonthCategoryStats } from '@/db/repository';
 import {
   CATEGORY_TYPE,
-  CategoryType,
-  formatCurrency,
-  MOCK_EXPENSE_STATS,
-  MOCK_INCOME_STATS,
-  MockCategoryStat,
-} from '@/data/mock';
+  type CategoryStat,
+  type CategoryType,
+} from '@/db/types';
 import { t } from '@/i18n';
+import { formatCurrency, padTwo } from '@/utils/format';
 
 const MINOR_SLICE_THRESHOLD_PERCENT = 5;
 const MINOR_SLICE_COLOR = '#9CA3AF';
+const MINOR_SLICE_ID = 'minor-others';
 
-function buildDonutSlices(stats: readonly MockCategoryStat[]): DonutSlice[] {
+const MONTH_STEP = {
+  prev: -1,
+  next: 1,
+} as const;
+
+type MonthStep = (typeof MONTH_STEP)[keyof typeof MONTH_STEP];
+
+function buildDonutSlices(stats: readonly CategoryStat[]): DonutSlice[] {
   const major = stats.filter((s) => s.percent >= MINOR_SLICE_THRESHOLD_PERCENT);
   const minor = stats.filter((s) => s.percent < MINOR_SLICE_THRESHOLD_PERCENT);
 
   const slices: DonutSlice[] = major.map((s) => ({
+    id: String(s.categoryId),
     label: s.category,
     value: s.amount,
     color: s.color,
@@ -33,6 +50,7 @@ function buildDonutSlices(stats: readonly MockCategoryStat[]): DonutSlice[] {
 
   if (minor.length >= 2) {
     slices.push({
+      id: MINOR_SLICE_ID,
       label: t('stats.minorOthers'),
       value: minor.reduce((sum, s) => sum + s.amount, 0),
       color: MINOR_SLICE_COLOR,
@@ -40,6 +58,7 @@ function buildDonutSlices(stats: readonly MockCategoryStat[]): DonutSlice[] {
     });
   } else if (minor.length === 1) {
     slices.push({
+      id: String(minor[0].categoryId),
       label: minor[0].category,
       value: minor[0].amount,
       color: minor[0].color,
@@ -51,56 +70,91 @@ function buildDonutSlices(stats: readonly MockCategoryStat[]): DonutSlice[] {
 }
 
 const StatsScreen: FC = () => {
+  const db = useSQLiteContext();
+  const { version } = useDataSync();
   const palette = usePalette();
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [mode, setMode] = useState<CategoryType>(CATEGORY_TYPE.expense);
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
+  const [statsData, setStatsData] = useState<{
+    total: number;
+    stats: CategoryStat[];
+  }>({
+    total: 0,
+    stats: [],
+  });
 
-  const stats =
-    mode === CATEGORY_TYPE.expense ? MOCK_EXPENSE_STATS : MOCK_INCOME_STATS;
-  const total = stats.reduce((sum, s) => sum + s.amount, 0);
+  // 與外部 SQLite 同步：月份、收支類型或資料異動時非同步查詢月度類別統計
+  useEffect(() => {
+    let active = true;
+    getMonthCategoryStats({ db, year, month, type: mode })
+      .then((res) => {
+        if (active) setStatsData(res);
+      })
+      .catch((error) => {
+        console.error('[StatsScreen] 載入類別統計失敗', error);
+        if (active) Alert.alert(t('common.error'), t('common.loadError'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, year, month, mode, version]);
+
+  function shiftMonth(delta: MonthStep) {
+    setSelectedSliceId(null);
+    const d = new Date(year, month - 1 + delta, 1);
+    setYear(d.getFullYear());
+    setMonth(d.getMonth() + 1);
+  }
+
+  const { total, stats } = statsData;
   const slices = buildDonutSlices(stats);
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]} edges={['top']}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: palette.headerBg }]} edges={['top']}>
       <MonthBar
-        monthLabel={t('common.monthFormat', { year: 2026, month: '12' })}
+        monthLabel={t('common.monthFormat', { year, month: padTwo(month) })}
+        onPrev={() => shiftMonth(MONTH_STEP.prev)}
+        onNext={() => shiftMonth(MONTH_STEP.next)}
       />
 
       <ScrollView
+        style={[styles.scroll, { backgroundColor: palette.background }]}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
         {/* Expense / Income Segmented Control */}
         <View style={[styles.segmentWrap, { backgroundColor: palette.surfaceSecondary }]}>
           <Pressable
             onPress={() => {
-              setMode('expense');
-              setSelectedCategory(null);
+              setMode(CATEGORY_TYPE.expense);
+              setSelectedSliceId(null);
             }}
             style={[
               styles.segmentBtn,
-              mode === 'expense' && { backgroundColor: palette.surface },
+              mode === CATEGORY_TYPE.expense && { backgroundColor: palette.surface },
             ]}>
             <Text
               style={[
                 styles.segmentText,
-                { color: mode === 'expense' ? palette.expense : palette.textSecondary },
+                { color: mode === CATEGORY_TYPE.expense ? palette.expense : palette.textSecondary },
               ]}>
               {t('common.expense')}
             </Text>
           </Pressable>
           <Pressable
             onPress={() => {
-              setMode('income');
-              setSelectedCategory(null);
+              setMode(CATEGORY_TYPE.income);
+              setSelectedSliceId(null);
             }}
             style={[
               styles.segmentBtn,
-              mode === 'income' && { backgroundColor: palette.surface },
+              mode === CATEGORY_TYPE.income && { backgroundColor: palette.surface },
             ]}>
             <Text
               style={[
                 styles.segmentText,
-                { color: mode === 'income' ? palette.income : palette.textSecondary },
+                { color: mode === CATEGORY_TYPE.income ? palette.income : palette.textSecondary },
               ]}>
               {t('common.income')}
             </Text>
@@ -125,39 +179,42 @@ const StatsScreen: FC = () => {
           <DonutChart
             slices={slices}
             total={total}
-            selectedLabel={selectedCategory}
-            onSelectSlice={setSelectedCategory}
+            selectedId={selectedSliceId}
+            onSelectSlice={setSelectedSliceId}
           />
         </View>
 
         {/* Category Breakdown List */}
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-            {t('stats.categoryBreakdown')}
-          </Text>
-          <Text style={[styles.sectionHint, { color: palette.textMuted }]}>
-            {t('stats.categoryBreakdownHint')}
-          </Text>
-        </View>
+        {stats.length > 0 && (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
+                {t('stats.categoryBreakdown')}
+              </Text>
+              <Text style={[styles.sectionHint, { color: palette.textMuted }]}>
+                {t('stats.categoryBreakdownHint')}
+              </Text>
+            </View>
 
-        <View style={[styles.listCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-          {stats.map((stat, idx) => {
-            const isSelected = selectedCategory === stat.category;
-            return (
-              <View key={stat.category}>
-                <Pressable
-                  onPress={() =>
-                    router.push({
-                      pathname: '/filtered-transactions',
-                      params: {
-                        mode: 'category',
-                        title: stat.category,
-                        amount: String(stat.amount),
-                        count: String(stat.count),
-                        txType: mode,
-                      },
-                    })
-                  }
+            <View style={[styles.listCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+              {stats.map((stat, idx) => {
+                const isSelected = selectedSliceId === String(stat.categoryId);
+                return (
+                  <View key={stat.categoryId}>
+                    <Pressable
+                      onPress={() =>
+                        router.push({
+                          pathname: '/filtered-transactions',
+                          params: {
+                            mode: 'category',
+                            categoryId: String(stat.categoryId),
+                            title: stat.category,
+                            txType: mode,
+                            year: String(year),
+                            month: String(month),
+                          },
+                        })
+                      }
                   style={({ pressed }) => [
                     styles.catRow,
                     {
@@ -218,7 +275,9 @@ const StatsScreen: FC = () => {
               </View>
             );
           })}
-        </View>
+            </View>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -230,7 +289,11 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
   },
+  scroll: {
+    flex: 1,
+  },
   scrollContent: {
+    paddingTop: 12,
     paddingHorizontal: 16,
     paddingBottom: 32,
     gap: 14,

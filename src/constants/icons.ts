@@ -1,6 +1,8 @@
 import type { ComponentProps } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 
+import type { AppPalette } from '@/constants/palette';
+import { ACCOUNT_TYPE, type AccountType } from '@/db/types';
 import type { I18nKey } from '@/i18n';
 
 export type IoniconName = ComponentProps<typeof Ionicons>['name'];
@@ -84,4 +86,17 @@ export function pickCategoryColor(
   }
 
   return FALLBACK_CHART_COLORS[usedColors.length % FALLBACK_CHART_COLORS.length];
+}
+
+export function getAccountTypeVisual(
+  type: AccountType,
+  palette: AppPalette,
+): { icon: IoniconName; color: string } {
+  if (type === ACCOUNT_TYPE.stock) {
+    return { icon: 'trending-up-outline', color: palette.income };
+  }
+  if (type === ACCOUNT_TYPE.credit_card) {
+    return { icon: 'card-outline', color: palette.transfer };
+  }
+  return { icon: 'wallet-outline', color: palette.primary };
 }

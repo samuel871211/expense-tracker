@@ -3,9 +3,11 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { usePalette } from '@/constants/palette';
-import { formatCurrency } from '@/data/mock';
+import { t } from '@/i18n';
+import { formatCurrency } from '@/utils/format';
 
 export interface DonutSlice {
+  id: string;
   label: string;
   value: number;
   color: string;
@@ -15,8 +17,8 @@ export interface DonutSlice {
 interface DonutChartProps {
   slices: readonly DonutSlice[];
   total: number;
-  selectedLabel: string | null;
-  onSelectSlice?: (label: string | null) => void;
+  selectedId: string | null;
+  onSelectSlice?: (id: string | null) => void;
   size?: number;
   strokeWidth?: number;
 }
@@ -69,7 +71,7 @@ function createDonutArcPath(params: {
 export const DonutChart: FC<DonutChartProps> = ({
   slices,
   total,
-  selectedLabel,
+  selectedId,
   onSelectSlice,
   size = 216,
   strokeWidth = 30,
@@ -79,9 +81,19 @@ export const DonutChart: FC<DonutChartProps> = ({
   const baseOuterR = size / 2 - OUTER_PADDING - HIGHLIGHT_EXPAND;
   const baseInnerR = baseOuterR - strokeWidth;
 
-  const selected = slices.find((s) => s.label === selectedLabel);
+  const selected = slices.find((s) => s.id === selectedId);
 
   const nonZeroSlices = slices.filter((s) => s.value > 0);
+  if (nonZeroSlices.length === 0 || total <= 0) {
+    return (
+      <View style={styles.emptyWrap}>
+        <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+          {t('stats.emptyMonth')}
+        </Text>
+      </View>
+    );
+  }
+
   const gap = nonZeroSlices.length > 1 ? SLICE_GAP_DEG : 0;
 
   let currentAngle = 0;
@@ -91,8 +103,8 @@ export const DonutChart: FC<DonutChartProps> = ({
     const endDeg = startDeg + Math.max(sweepDeg - gap, 0.5);
     currentAngle += sweepDeg;
 
-    const isSelected = selectedLabel === slice.label;
-    const isDimmed = selectedLabel !== null && !isSelected;
+    const isSelected = selectedId === slice.id;
+    const isDimmed = selectedId !== null && !isSelected;
 
     const outerR = isSelected ? baseOuterR + HIGHLIGHT_EXPAND : baseOuterR;
     const innerR = isSelected ? baseInnerR - 1 : baseInnerR;
@@ -117,7 +129,7 @@ export const DonutChart: FC<DonutChartProps> = ({
         <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
           {computedSlices.map(({ slice, d, isSelected, isDimmed }) => {
             function handleSelect() {
-              onSelectSlice?.(isSelected ? null : slice.label);
+              onSelectSlice?.(isSelected ? null : slice.id);
             }
 
             const pressProps =
@@ -133,7 +145,7 @@ export const DonutChart: FC<DonutChartProps> = ({
 
             return (
               <Path
-                key={slice.label}
+                key={slice.id}
                 d={d}
                 fill={slice.color}
                 opacity={isDimmed ? 0.35 : 1}
@@ -161,13 +173,13 @@ export const DonutChart: FC<DonutChartProps> = ({
       {/* Compact Interactive Legend */}
       <View style={styles.legendWrap}>
         {nonZeroSlices.map((slice) => {
-          const isSelected = selectedLabel === slice.label;
-          const isDimmed = selectedLabel !== null && !isSelected;
+          const isSelected = selectedId === slice.id;
+          const isDimmed = selectedId !== null && !isSelected;
 
           return (
             <Pressable
-              key={`legend-${slice.label}`}
-              onPress={() => onSelectSlice?.(isSelected ? null : slice.label)}
+              key={`legend-${slice.id}`}
+              onPress={() => onSelectSlice?.(isSelected ? null : slice.id)}
               style={[
                 styles.legendItem,
                 {
@@ -256,5 +268,12 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
+  },
+  emptyWrap: {
+    paddingVertical: 40,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 14,
   },
 });

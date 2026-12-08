@@ -1,31 +1,51 @@
 import { Ionicons } from '@expo/vector-icons';
-import { type FC, useState } from 'react';
+import Constants from 'expo-constants';
+import * as DocumentPicker from 'expo-document-picker';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { useSQLiteContext } from 'expo-sqlite';
+import { type FC, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   LayoutAnimation,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useSnackbar } from '@/components/snackbar-provider';
 import { CATEGORY_ICON_OPTIONS, IoniconName } from '@/constants/icons';
 import {
+  THEME_PREFERENCE,
   ThemePreference,
   useIsDark,
   usePalette,
   useThemeMode,
 } from '@/constants/palette';
 import {
-  MOCK_EXPENSE_CATEGORIES,
-  MOCK_INCOME_CATEGORIES,
-  MockCategory,
-} from '@/data/mock';
+  exportBackupJson,
+  restoreBackupJson,
+  validateBackupJson,
+} from '@/db/backup';
+import { useDataSync } from '@/db/provider';
+import {
+  countCategoryTransactions,
+  createCategory,
+  deleteCategory,
+  getCategories,
+  updateCategory,
+} from '@/db/repository';
+import { CATEGORY_TYPE, type Category, type CategoryType } from '@/db/types';
 import { t } from '@/i18n';
+import { formatBackupFileName } from '@/utils/format';
+import { noop } from '@/utils/noop';
 
 const ACCORDION_KEY = {
   theme: 'theme',
@@ -37,14 +57,56 @@ const ACCORDION_KEY = {
 type AccordionKey = (typeof ACCORDION_KEY)[keyof typeof ACCORDION_KEY];
 
 const SettingsScreen: FC = () => {
+  const db = useSQLiteContext();
+  const { version, notifyChange } = useDataSync();
+  const { showSnackbar } = useSnackbar();
   const palette = usePalette();
   const isDark = useIsDark();
   const { preference, setPreference } = useThemeMode();
   const [expanded, setExpanded] = useState<AccordionKey | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [showHiddenExpense, setShowHiddenExpense] = useState(false);
+  const [showHiddenIncome, setShowHiddenIncome] = useState(false);
+
   const [iconModalVisible, setIconModalVisible] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState<number | null>(
+    null,
+  );
+  const [editingCategoryType, setEditingCategoryType] = useState<CategoryType>(
+    CATEGORY_TYPE.expense,
+  );
   const [editingName, setEditingName] = useState('');
   const [selectedIcon, setSelectedIcon] =
     useState<IoniconName>('restaurant-outline');
+  const [editingIsHidden, setEditingIsHidden] = useState(false);
+  const [canDeleteCategory, setCanDeleteCategory] = useState(false);
+  const [importLoadingText, setImportLoadingText] = useState<string | null>(
+    null,
+  );
+  const importBusyRef = useRef(false);
+
+  // 與外部 SQLite 同步：掛載或資料異動時非同步重新查詢所有收支類別
+  useEffect(() => {
+    let active = true;
+    getCategories(db)
+      .then((rows) => {
+        if (active) setCategories(rows);
+      })
+      .catch((error) => {
+        console.error('[SettingsScreen] 載入類別失敗', error);
+        if (active) Alert.alert(t('common.error'), t('common.loadError'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, version]);
+
+  const expenseCategories = categories.filter(
+    (c) => c.type === CATEGORY_TYPE.expense,
+  );
+  const incomeCategories = categories.filter(
+    (c) => c.type === CATEGORY_TYPE.income,
+  );
 
   const rippleColor = isDark
     ? 'rgba(255, 255, 255, 0.14)'
@@ -55,83 +117,349 @@ const SettingsScreen: FC = () => {
     setExpanded((prev) => (prev === key ? null : key));
   }
 
-  function showPlaceholder(title: string, desc: string) {
-    Alert.alert(title, desc);
-  }
-
-  function openCategoryEditor(
-    name = '',
-    icon: IoniconName = 'restaurant-outline',
-  ) {
-    setEditingName(name);
-    setSelectedIcon(icon);
+  function openAddCategory(type: CategoryType) {
+    setEditingCategoryId(null);
+    setEditingCategoryType(type);
+    setEditingName('');
+    setSelectedIcon(
+      type === CATEGORY_TYPE.income ? 'cash-outline' : 'restaurant-outline',
+    );
+    setEditingIsHidden(false);
+    setCanDeleteCategory(false);
     setIconModalVisible(true);
   }
 
-  function renderCategoryGrid(
-    list: readonly MockCategory[],
-    addLabel: string,
-  ) {
-    return (
-    <View style={[styles.accordionBody, { borderTopColor: palette.border }]}>
-      <View style={styles.fourColGrid}>
-        {list.map((cat) => (
-          <View key={cat.id} style={styles.fourColItem}>
-            <Pressable
-              onPress={() => openCategoryEditor(cat.name, cat.icon)}
-              android_ripple={{
-                color: cat.color + '33',
-                borderless: false,
-                foreground: true,
-              }}
-              style={({ pressed }) => [
-                styles.catGridCell,
-                {
-                  backgroundColor: palette.background,
-                  borderColor: palette.border,
-                  transform: [{ scale: pressed ? 0.94 : 1 }],
-                },
-              ]}>
-              <View
-                style={[
-                  styles.catIconWrap,
-                  { backgroundColor: cat.color + '1F' },
-                ]}>
-                <Ionicons name={cat.icon} size={20} color={cat.color} />
-              </View>
-              <Text
-                style={[styles.catGridLabel, { color: palette.text }]}
-                maxFontSizeMultiplier={1.15}
-                numberOfLines={1}>
-                {cat.name}
-              </Text>
-            </Pressable>
-          </View>
-        ))}
-      </View>
+  async function openEditCategory(cat: Category) {
+    setEditingCategoryId(cat.id);
+    setEditingCategoryType(cat.type);
+    setEditingName(cat.name);
+    setSelectedIcon(cat.icon);
+    setEditingIsHidden(cat.isHidden);
+    setCanDeleteCategory(false);
+    setIconModalVisible(true);
 
-      <Pressable
-        onPress={() => openCategoryEditor()}
-        android_ripple={{
-          color: palette.primary + '22',
-          borderless: false,
-          foreground: true,
-        }}
-        style={({ pressed }) => [
-          styles.addCategoryBtn,
-          {
-            backgroundColor: palette.primarySoft,
-            opacity: pressed ? 0.8 : 1,
+    try {
+      const txCount = await countCategoryTransactions(db, cat.id);
+      setCanDeleteCategory(txCount === 0);
+    } catch {
+      setCanDeleteCategory(false);
+    }
+  }
+
+  async function handleSaveCategory() {
+    const trimmed = editingName.trim();
+    if (trimmed.length === 0) {
+      Alert.alert(t('common.error'), t('settings.categoryNameRequired'));
+      return;
+    }
+
+    try {
+      if (editingCategoryId !== null) {
+        await updateCategory({
+          db,
+          id: editingCategoryId,
+          name: trimmed,
+          icon: selectedIcon,
+          isHidden: editingIsHidden,
+        });
+      } else {
+        await createCategory({
+          db,
+          name: trimmed,
+          type: editingCategoryType,
+          icon: selectedIcon,
+        });
+      }
+      notifyChange();
+      setIconModalVisible(false);
+      showSnackbar({
+        message:
+          editingCategoryId !== null
+            ? t('settings.categoryUpdated', { name: trimmed })
+            : t('settings.categoryAdded', { name: trimmed }),
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      if (msg.includes('UNIQUE')) {
+        Alert.alert(t('common.error'), t('settings.categoryNameDuplicate'));
+      } else {
+        Alert.alert(t('common.error'), msg || t('common.error'));
+      }
+    }
+  }
+
+  function handleDeleteCategory() {
+    if (editingCategoryId === null || !canDeleteCategory) return;
+    const idToDelete = editingCategoryId;
+    const label = editingName.trim();
+    Alert.alert(
+      t('settings.deleteCategoryTitle'),
+      t('settings.deleteCategoryMessage', { name: label }),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteCategory(db, idToDelete);
+              notifyChange();
+              setIconModalVisible(false);
+              showSnackbar({
+                message: t('settings.categoryDeleted', { name: label }),
+              });
+            } catch (error) {
+              Alert.alert(
+                t('common.error'),
+                error instanceof Error ? error.message : t('common.error'),
+              );
+            }
           },
-        ]}>
-        <Ionicons name="add" size={18} color={palette.primary} />
-        <Text style={[styles.addCategoryText, { color: palette.primary }]}>
-          {addLabel}
-        </Text>
-      </Pressable>
-    </View>
+        },
+      ],
     );
   }
+
+  async function handleExportJson() {
+    try {
+      const available = await Sharing.isAvailableAsync();
+      if (!available) {
+        Alert.alert(t('common.error'), t('settings.exportUnavailable'));
+        return;
+      }
+      // 清除前一次匯出遺留的暫存備份檔（不於 shareAsync 後立刻刪，避免 Android 目標 App 尚未讀完）
+      try {
+        for (const entry of Paths.cache.list()) {
+          if (
+            entry instanceof File &&
+            entry.name.startsWith('expense-tracker-backup-') &&
+            entry.name.endsWith('.json')
+          ) {
+            entry.delete();
+          }
+        }
+      } catch (cleanupError) {
+        console.error('[SettingsScreen] 清理舊備份暫存檔失敗', cleanupError);
+      }
+
+      const payload = await exportBackupJson(db);
+      const fileName = formatBackupFileName(new Date());
+      const file = new File(Paths.cache, fileName);
+      file.create({ overwrite: true });
+      await file.write(JSON.stringify(payload, null, 2));
+      await Sharing.shareAsync(file.uri, {
+        mimeType: 'application/json',
+        dialogTitle: t('settings.exportJsonTitle'),
+      });
+    } catch (error) {
+      Alert.alert(
+        t('settings.exportFailed'),
+        error instanceof Error ? error.message : t('common.error'),
+      );
+    }
+  }
+
+  async function handleImportJson() {
+    if (importBusyRef.current || importLoadingText !== null) return;
+    importBusyRef.current = true;
+    let handedOffToAlert = false;
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', '*/*'],
+        // Android 在 Expo Go 下 copyToCacheDirectory 會寫到 host cacheDir 導致 File.text() 權限拒絕；
+        // 直接保留 content:// URI 由 ContentProviderFile 讀取可同時相容 Expo Go 與獨立 APK
+        copyToCacheDirectory: false,
+        multiple: false,
+      });
+      const asset = picked.canceled ? null : picked.assets[0];
+      if (!asset) return;
+
+      setImportLoadingText(t('settings.importReading'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const rawText = await new File(asset.uri).text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        setImportLoadingText(null);
+        Alert.alert(t('settings.importInvalidTitle'), '檔案不是有效的 JSON 格式');
+        return;
+      }
+
+      const validation = validateBackupJson(parsed);
+      setImportLoadingText(null);
+      if (!validation.ok) {
+        Alert.alert(t('settings.importInvalidTitle'), validation.error);
+        return;
+      }
+
+      const payload = validation.data;
+      handedOffToAlert = true;
+      Alert.alert(
+        t('settings.importConfirmTitle'),
+        t('settings.importConfirmMessage', {
+          exportedAt: payload.exportedAt.replace('T', ' ').slice(0, 19),
+          accounts: payload.accounts.length,
+          categories: payload.categories.length,
+          transactions: payload.transactions.length,
+        }),
+        [
+          {
+            text: t('common.cancel'),
+            style: 'cancel',
+            onPress: () => {
+              importBusyRef.current = false;
+            },
+          },
+          {
+            text: t('common.confirm'),
+            style: 'destructive',
+            onPress: async () => {
+              setImportLoadingText(t('settings.importLoading'));
+              try {
+                await restoreBackupJson(db, payload);
+                notifyChange();
+                showSnackbar({
+                  message: t('settings.importSuccess', {
+                    count: payload.transactions.length,
+                  }),
+                });
+              } catch (restoreErr) {
+                Alert.alert(
+                  t('settings.importFailed'),
+                  restoreErr instanceof Error
+                    ? restoreErr.message
+                    : t('common.error'),
+                );
+              } finally {
+                setImportLoadingText(null);
+                importBusyRef.current = false;
+              }
+            },
+          },
+        ],
+        {
+          cancelable: true,
+          onDismiss: () => {
+            importBusyRef.current = false;
+          },
+        },
+      );
+    } catch (error) {
+      setImportLoadingText(null);
+      Alert.alert(
+        t('settings.importFailed'),
+        error instanceof Error ? error.message : t('common.error'),
+      );
+    } finally {
+      if (!handedOffToAlert) {
+        importBusyRef.current = false;
+      }
+    }
+  }
+
+  function renderCategoryGrid(params: {
+    type: CategoryType;
+    list: readonly Category[];
+    showHidden: boolean;
+    onToggleShowHidden: () => void;
+    addLabel: string;
+  }) {
+    const { type, list, showHidden, onToggleShowHidden, addLabel } = params;
+    const hiddenCount = list.filter((c) => c.isHidden).length;
+    const visibleList = list.filter((c) => showHidden || !c.isHidden);
+
+    return (
+      <View style={[styles.accordionBody, { borderTopColor: palette.border }]}>
+        <View style={styles.fourColGrid}>
+          {visibleList.map((cat) => (
+            <View key={cat.id} style={styles.fourColItem}>
+              <Pressable
+                onPress={() => openEditCategory(cat)}
+                android_ripple={{
+                  color: cat.color + '33',
+                  borderless: false,
+                  foreground: true,
+                }}
+                style={({ pressed }) => [
+                  styles.catGridCell,
+                  {
+                    backgroundColor: palette.background,
+                    borderColor: palette.border,
+                    opacity: cat.isHidden ? 0.55 : 1,
+                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                  },
+                ]}>
+                <View
+                  style={[
+                    styles.catIconWrap,
+                    { backgroundColor: cat.color + '1F' },
+                  ]}>
+                  <Ionicons name={cat.icon} size={20} color={cat.color} />
+                </View>
+                <Text
+                  style={[styles.catGridLabel, { color: palette.text }]}
+                  maxFontSizeMultiplier={1.15}
+                  numberOfLines={1}>
+                  {cat.name}
+                </Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+
+        {hiddenCount > 0 && (
+          <Pressable
+            onPress={onToggleShowHidden}
+            style={styles.hiddenCategoryToggle}>
+            <Ionicons
+              name={showHidden ? 'eye-off-outline' : 'eye-outline'}
+              size={15}
+              color={palette.textSecondary}
+            />
+            <Text
+              style={[
+                styles.hiddenCategoryToggleText,
+                { color: palette.textSecondary },
+              ]}>
+              {showHidden
+                ? t('settings.hideHiddenCategories')
+                : t('settings.showHiddenCategories', { count: hiddenCount })}
+            </Text>
+          </Pressable>
+        )}
+
+        <Pressable
+          onPress={() => openAddCategory(type)}
+          android_ripple={{
+            color: palette.primary + '22',
+            borderless: false,
+            foreground: true,
+          }}
+          style={({ pressed }) => [
+            styles.addCategoryBtn,
+            {
+              backgroundColor: palette.primarySoft,
+              opacity: pressed ? 0.8 : 1,
+            },
+          ]}>
+          <Ionicons name="add" size={18} color={palette.primary} />
+          <Text style={[styles.addCategoryText, { color: palette.primary }]}>
+            {addLabel}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const themeSubLabel = (() => {
+    if (preference === THEME_PREFERENCE.system) return t('settings.themeSystem');
+    if (preference === THEME_PREFERENCE.light) return t('settings.themeLight');
+    return t('settings.themeDark');
+  })();
+
+  const appVersion = Constants.expoConfig?.version ?? '1.0.0';
 
   return (
     <SafeAreaView
@@ -178,11 +506,7 @@ const SettingsScreen: FC = () => {
               <Text
                 style={[styles.accordionSub, { color: palette.textSecondary }]}
                 numberOfLines={1}>
-                {preference === 'system'
-                  ? t('settings.themeSystem')
-                  : preference === 'light'
-                    ? t('settings.themeLight')
-                    : t('settings.themeDark')}
+                {themeSubLabel}
               </Text>
             </View>
             <Ionicons
@@ -271,7 +595,7 @@ const SettingsScreen: FC = () => {
                 style={[styles.accordionSub, { color: palette.textSecondary }]}
                 numberOfLines={1}>
                 {t('settings.categoryCountSub', {
-                  count: MOCK_EXPENSE_CATEGORIES.length,
+                  count: expenseCategories.filter((c) => !c.isHidden).length,
                 })}
               </Text>
             </View>
@@ -283,10 +607,13 @@ const SettingsScreen: FC = () => {
           </Pressable>
 
           {expanded === 'expense' &&
-            renderCategoryGrid(
-              MOCK_EXPENSE_CATEGORIES,
-              t('settings.addExpenseCategory'),
-            )}
+            renderCategoryGrid({
+              type: CATEGORY_TYPE.expense,
+              list: expenseCategories,
+              showHidden: showHiddenExpense,
+              onToggleShowHidden: () => setShowHiddenExpense((v) => !v),
+              addLabel: t('settings.addExpenseCategory'),
+            })}
         </View>
 
         {/* Accordion 2: Income Categories */}
@@ -318,7 +645,7 @@ const SettingsScreen: FC = () => {
                 style={[styles.accordionSub, { color: palette.textSecondary }]}
                 numberOfLines={1}>
                 {t('settings.categoryCountSub', {
-                  count: MOCK_INCOME_CATEGORIES.length,
+                  count: incomeCategories.filter((c) => !c.isHidden).length,
                 })}
               </Text>
             </View>
@@ -330,10 +657,13 @@ const SettingsScreen: FC = () => {
           </Pressable>
 
           {expanded === 'income' &&
-            renderCategoryGrid(
-              MOCK_INCOME_CATEGORIES,
-              t('settings.addIncomeCategory'),
-            )}
+            renderCategoryGrid({
+              type: CATEGORY_TYPE.income,
+              list: incomeCategories,
+              showHidden: showHiddenIncome,
+              onToggleShowHidden: () => setShowHiddenIncome((v) => !v),
+              addLabel: t('settings.addIncomeCategory'),
+            })}
         </View>
 
         {/* Accordion 3: Backup & Restore */}
@@ -396,12 +726,7 @@ const SettingsScreen: FC = () => {
                   },
                 ]}>
                 <Pressable
-                  onPress={() =>
-                    showPlaceholder(
-                      t('settings.exportJsonTitle'),
-                      t('settings.exportJsonDesc'),
-                    )
-                  }
+                  onPress={handleExportJson}
                   android_ripple={{
                     color: rippleColor,
                     borderless: false,
@@ -440,12 +765,7 @@ const SettingsScreen: FC = () => {
                 />
 
                 <Pressable
-                  onPress={() =>
-                    showPlaceholder(
-                      t('settings.importJsonTitle'),
-                      t('settings.importJsonDesc'),
-                    )
-                  }
+                  onPress={handleImportJson}
                   android_ripple={{
                     color: rippleColor,
                     borderless: false,
@@ -484,11 +804,11 @@ const SettingsScreen: FC = () => {
         </View>
 
         <Text style={[styles.versionText, { color: palette.textMuted }]}>
-          {t('settings.versionLabel')}
+          {t('settings.versionLabel', { version: appVersion })}
         </Text>
       </ScrollView>
 
-      {/* Category Icon Picker Preview Modal */}
+      {/* Category Editor Modal */}
       <Modal
         visible={iconModalVisible}
         transparent
@@ -506,86 +826,155 @@ const SettingsScreen: FC = () => {
             ]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: palette.text }]}>
-                {editingName
+                {editingCategoryId !== null
                   ? t('settings.editCategoryTitle')
                   : t('settings.addCategoryTitle')}
               </Text>
-              <Pressable onPress={() => setIconModalVisible(false)} hitSlop={8}>
-                <Ionicons
-                  name="close"
-                  size={22}
-                  color={palette.textSecondary}
-                />
-              </Pressable>
+              <View style={styles.modalHeaderActions}>
+                {canDeleteCategory && (
+                  <Pressable onPress={handleDeleteCategory} hitSlop={8}>
+                    <Ionicons
+                      name="trash-outline"
+                      size={20}
+                      color={palette.expense}
+                    />
+                  </Pressable>
+                )}
+                <Pressable onPress={() => setIconModalVisible(false)} hitSlop={8}>
+                  <Ionicons
+                    name="close"
+                    size={22}
+                    color={palette.textSecondary}
+                  />
+                </Pressable>
+              </View>
             </View>
 
-            <TextInput
-              value={editingName}
-              onChangeText={setEditingName}
-              placeholder={t('settings.categoryNamePlaceholder')}
-              placeholderTextColor={palette.textMuted}
-              style={[
-                styles.modalInput,
-                {
-                  color: palette.text,
-                  backgroundColor: palette.surfaceSecondary,
-                  borderColor: palette.border,
-                },
-              ]}
-            />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.modalScrollContent}>
+              <TextInput
+                value={editingName}
+                onChangeText={setEditingName}
+                placeholder={t('settings.categoryNamePlaceholder')}
+                placeholderTextColor={palette.textMuted}
+                style={[
+                  styles.modalInput,
+                  {
+                    color: palette.text,
+                    backgroundColor: palette.surfaceSecondary,
+                    borderColor: palette.border,
+                  },
+                ]}
+              />
 
-            <Text style={[styles.pickerLabel, { color: palette.textSecondary }]}>
-              {t('settings.iconPickerLabel')}
-            </Text>
+              <Text style={[styles.pickerLabel, { color: palette.textSecondary }]}>
+                {t('settings.iconPickerLabel')}
+              </Text>
 
-            <View style={styles.modalIconGrid}>
-              {CATEGORY_ICON_OPTIONS.map((opt) => {
-                const active = selectedIcon === opt.name;
-                return (
-                  <View key={opt.name} style={styles.fourColItem}>
-                    <Pressable
-                      onPress={() => setSelectedIcon(opt.name)}
-                      style={[
-                        styles.iconCell,
-                        {
-                          backgroundColor: active
-                            ? palette.primarySoft
-                            : palette.surfaceSecondary,
-                          borderColor: active ? palette.primary : 'transparent',
-                        },
-                      ]}>
-                      <Ionicons
-                        name={opt.name}
-                        size={22}
-                        color={active ? palette.primary : palette.text}
-                      />
-                      <Text
+              <View style={styles.modalIconGrid}>
+                {CATEGORY_ICON_OPTIONS.map((opt) => {
+                  const active = selectedIcon === opt.name;
+                  return (
+                    <View key={opt.name} style={styles.fourColItem}>
+                      <Pressable
+                        onPress={() => setSelectedIcon(opt.name)}
                         style={[
-                          styles.iconCellLabel,
+                          styles.iconCell,
                           {
-                            color: active
-                              ? palette.primary
-                              : palette.textSecondary,
+                            backgroundColor: active
+                              ? palette.primarySoft
+                              : palette.surfaceSecondary,
+                            borderColor: active ? palette.primary : 'transparent',
                           },
-                        ]}
-                        maxFontSizeMultiplier={1.1}
-                        numberOfLines={1}>
-                        {t(opt.labelKey)}
-                      </Text>
-                    </Pressable>
+                        ]}>
+                        <Ionicons
+                          name={opt.name}
+                          size={22}
+                          color={active ? palette.primary : palette.text}
+                        />
+                        <Text
+                          style={[
+                            styles.iconCellLabel,
+                            {
+                              color: active
+                                ? palette.primary
+                                : palette.textSecondary,
+                            },
+                          ]}
+                          maxFontSizeMultiplier={1.1}
+                          numberOfLines={1}>
+                          {t(opt.labelKey)}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+
+              {editingCategoryId !== null && (
+                <View
+                  style={[
+                    styles.hideSwitchRow,
+                    {
+                      backgroundColor: palette.surfaceSecondary,
+                      borderColor: palette.border,
+                    },
+                  ]}>
+                  <View style={styles.hideSwitchBody}>
+                    <Text style={[styles.hideSwitchTitle, { color: palette.text }]}>
+                      {t('settings.hideCategoryTitle')}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.hideSwitchSub,
+                        { color: palette.textSecondary },
+                      ]}>
+                      {t('settings.hideCategorySub')}
+                    </Text>
                   </View>
-                );
-              })}
-            </View>
+                  <Switch
+                    value={editingIsHidden}
+                    onValueChange={setEditingIsHidden}
+                    trackColor={{ false: palette.border, true: palette.primary }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+              )}
+            </ScrollView>
 
             <Pressable
-              onPress={() => setIconModalVisible(false)}
+              onPress={handleSaveCategory}
               style={[
                 styles.modalSaveBtn,
                 { backgroundColor: palette.primary },
               ]}>
-              <Text style={styles.modalSaveText}>{t('common.done')}</Text>
+              <Text style={styles.modalSaveText}>{t('common.save')}</Text>
             </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={importLoadingText !== null}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={noop}>
+        <View style={styles.loadingOverlay}>
+          <View
+            style={[
+              styles.loadingCard,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+              },
+            ]}>
+            <ActivityIndicator size="large" color={palette.primary} />
+            <Text style={[styles.loadingText, { color: palette.text }]}>
+              {importLoadingText}
+            </Text>
           </View>
         </View>
       </Modal>
@@ -763,9 +1152,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   modalSheet: {
+    maxHeight: '85%',
     borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 18,
+    gap: 14,
+  },
+  modalScrollContent: {
     gap: 14,
   },
   modalHeader: {
@@ -816,5 +1209,61 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
+  },
+  hiddenCategoryToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 4,
+  },
+  hiddenCategoryToggleText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  modalHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  hideSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  hideSwitchBody: {
+    flex: 1,
+    gap: 2,
+  },
+  hideSwitchTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  hideSwitchSub: {
+    fontSize: 11,
+  },
+  loadingOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+  },
+  loadingCard: {
+    minWidth: 200,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 28,
+    paddingVertical: 24,
+    alignItems: 'center',
+    gap: 14,
+  },
+  loadingText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
 });

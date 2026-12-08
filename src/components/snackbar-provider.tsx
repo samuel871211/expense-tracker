@@ -16,7 +16,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useIsDark, usePalette } from '@/constants/palette';
+import { usePalette } from '@/constants/palette';
+import { noop } from '@/utils/noop';
 
 export interface SnackbarOptions {
   message: string;
@@ -30,7 +31,7 @@ interface SnackbarContextValue {
 }
 
 const SnackbarContext = createContext<SnackbarContextValue>({
-  showSnackbar: () => {},
+  showSnackbar: noop,
 });
 
 export function useSnackbar() {
@@ -41,7 +42,6 @@ export const SnackbarProvider: FC<{ children: ReactNode }> = ({
   children,
 }) => {
   const palette = usePalette();
-  const isDark = useIsDark();
   const insets = useSafeAreaInsets();
   const [current, setCurrent] = useState<SnackbarOptions | null>(null);
   const opacity = useRef(new Animated.Value(0)).current;
@@ -93,6 +93,7 @@ export const SnackbarProvider: FC<{ children: ReactNode }> = ({
     }, options.durationMs ?? 3800);
   }
 
+  // 元件卸載時清除 Snackbar 自動隱藏的 timer，避免卸載後觸發動畫或狀態更新
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -120,12 +121,13 @@ export const SnackbarProvider: FC<{ children: ReactNode }> = ({
               styles.bar,
               {
                 backgroundColor: palette.snackbarBg,
-                borderColor: isDark ? palette.border : 'transparent',
                 opacity,
                 transform: [{ translateY }],
               },
             ]}>
-            <Text style={styles.message} numberOfLines={1}>
+            <Text
+              style={[styles.message, { color: palette.snackbarText }]}
+              numberOfLines={1}>
               {current.message}
             </Text>
             {current.actionLabel && (
@@ -169,7 +171,6 @@ const styles = StyleSheet.create({
     paddingRight: 8,
     paddingVertical: 10,
     borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
     elevation: 6,
     shadowColor: '#000',
     shadowOpacity: 0.25,
@@ -178,7 +179,6 @@ const styles = StyleSheet.create({
   },
   message: {
     flex: 1,
-    color: '#F9FAFB',
     fontSize: 14,
     fontWeight: '600',
   },

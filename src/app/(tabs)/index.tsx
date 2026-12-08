@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { ComponentRef, type FC, useEffect, useRef, useState } from 'react';
+import { useSQLiteContext } from 'expo-sqlite';
+import { type FC, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
+  type FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -11,10 +13,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { DayGroupList } from '@/components/day-group-list';
+import {
+  DayGroupList,
+  type DayListRow,
+  type ScrollTarget,
+} from '@/components/day-group-list';
 import { MonthBar } from '@/components/month-bar';
+import { MonthlySummaryCard } from '@/components/monthly-summary-card';
 import { usePalette } from '@/constants/palette';
-import { formatCurrency, MOCK_MONTHS_BY_KEY } from '@/data/mock';
+import { useDataSync } from '@/db/provider';
+import { getMonthTransactions } from '@/db/repository';
+import type { DayGroup } from '@/db/types';
 import { t } from '@/i18n';
 
 const MONTH_STEP = {
@@ -24,26 +33,9 @@ const MONTH_STEP = {
 
 type MonthStep = (typeof MONTH_STEP)[keyof typeof MONTH_STEP];
 
-function tryScrollToItem(params: {
-  id: string;
-  itemYMapRef: { current: Record<string, number> };
-  pendingScrollIdRef: { current: string | null };
-  listOffsetYRef: { current: number };
-  scrollRef: { current: ComponentRef<typeof ScrollView> | null };
-}) {
-  const { id, itemYMapRef, pendingScrollIdRef, listOffsetYRef, scrollRef } =
-    params;
-  const itemY = itemYMapRef.current[id];
-  if (itemY !== undefined) {
-    pendingScrollIdRef.current = null;
-    const targetY = Math.max(listOffsetYRef.current + itemY - 24, 0);
-    requestAnimationFrame(() => {
-      scrollRef.current?.scrollTo({ y: targetY, animated: true });
-    });
-  }
-}
-
 const TransactionsScreen: FC = () => {
+  const db = useSQLiteContext();
+  const { version } = useDataSync();
   const palette = usePalette();
   const params = useLocalSearchParams<{
     jumpYear?: string;
@@ -51,26 +43,55 @@ const TransactionsScreen: FC = () => {
     highlightId?: string;
     jumpTs?: string;
   }>();
-  const [year, setYear] = useState(2026);
-  const [month, setMonth] = useState(12);
+
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [searching, setSearching] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(null);
+  const [monthData, setMonthData] = useState<{
+    expenseTotal: number;
+    incomeTotal: number;
+    groups: DayGroup[];
+  }>({
+    expenseTotal: 0,
+    incomeTotal: 0,
+    groups: [],
+  });
 
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const listOffsetYRef = useRef(0);
-  const itemYMapRef = useRef<Record<string, number>>({});
-  const pendingScrollIdRef = useRef<string | null>(null);
+  const listRef = useRef<FlatList<DayListRow>>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // 與外部 SQLite 同步：月份、搜尋關鍵字或資料異動時非同步查詢當月交易
+  useEffect(() => {
+    let active = true;
+    getMonthTransactions({
+      db,
+      year,
+      month,
+      keyword: searching ? keyword : undefined,
+    })
+      .then((data) => {
+        if (active) setMonthData(data);
+      })
+      .catch((error) => {
+        console.error('[TransactionsScreen] 載入交易明細失敗', error);
+        if (active) Alert.alert(t('common.error'), t('common.loadError'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, year, month, searching, keyword, version]);
+
+  // 元件卸載時清除高亮 timer，避免 memory leak 或更新已卸載狀態
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };
   }, []);
 
+  // 監聽路由跳轉參數（Snackbar「查看」），切換月份並設定捲動定位目標與高亮狀態
   useEffect(() => {
     if (params.jumpYear && params.jumpMonth) {
       const y = Number(params.jumpYear);
@@ -82,69 +103,60 @@ const TransactionsScreen: FC = () => {
     }
     if (params.highlightId) {
       const targetId = params.highlightId;
+      const requestKey = `${targetId}:${params.jumpTs ?? ''}`;
+      setSearching(false);
+      setKeyword('');
       setHighlightedId(targetId);
-      pendingScrollIdRef.current = targetId;
+      setScrollTarget({ id: targetId, key: requestKey });
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
       highlightTimerRef.current = setTimeout(() => {
         setHighlightedId((curr) => (curr === targetId ? null : curr));
       }, 3200);
-      scrollTimerRef.current = setTimeout(() => {
-        tryScrollToItem({
-          id: targetId,
-          itemYMapRef,
-          pendingScrollIdRef,
-          listOffsetYRef,
-          scrollRef,
-        });
-      }, 120);
     }
   }, [params.jumpYear, params.jumpMonth, params.highlightId, params.jumpTs]);
 
-  function handleItemLayout(itemId: string, yInList: number) {
-    itemYMapRef.current[itemId] = yInList;
-    if (pendingScrollIdRef.current === itemId) {
-      tryScrollToItem({
-        id: itemId,
-        itemYMapRef,
-        pendingScrollIdRef,
-        listOffsetYRef,
-        scrollRef,
-      });
-    }
-  }
-
   function shiftMonth(delta: MonthStep) {
     setHighlightedId(null);
-    itemYMapRef.current = {};
+    setScrollTarget(null);
     const d = new Date(year, month - 1 + delta, 1);
     setYear(d.getFullYear());
     setMonth(d.getMonth() + 1);
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }
 
-  const monthKey = `${year}-${String(month).padStart(2, '0')}`;
   const monthLabel = t('common.monthFormat', {
     year,
     month: String(month).padStart(2, '0'),
   });
-  const monthData = MOCK_MONTHS_BY_KEY[monthKey] ?? {
-    expenseTotal: 0,
-    incomeTotal: 0,
-    groups: [],
-  };
-  const balanceTotal = monthData.incomeTotal - monthData.expenseTotal;
 
   function closeSearch() {
     setKeyword('');
     setSearching(false);
   }
 
+  const isSearchSummary = searching && keyword.trim().length > 0;
+
+  const summaryCard = (
+    <MonthlySummaryCard
+      incomeTotal={monthData.incomeTotal}
+      expenseTotal={monthData.expenseTotal}
+      isSearchSummary={isSearchSummary}
+    />
+  );
+
   return (
     <SafeAreaView
-      style={[styles.safe, { backgroundColor: palette.background }]}
+      style={[styles.safe, { backgroundColor: palette.headerBg }]}
       edges={['top']}>
       {searching ? (
-        <View style={styles.searchHeader}>
+        <View
+          style={[
+            styles.searchHeader,
+            {
+              backgroundColor: palette.headerBg,
+              borderBottomColor: palette.border,
+            },
+          ]}>
           <View
             style={[
               styles.searchBox,
@@ -185,8 +197,8 @@ const TransactionsScreen: FC = () => {
       ) : (
         <MonthBar
           monthLabel={monthLabel}
-          onPrev={() => shiftMonth(-1)}
-          onNext={() => shiftMonth(1)}
+          onPrev={() => shiftMonth(MONTH_STEP.prev)}
+          onNext={() => shiftMonth(MONTH_STEP.next)}
           rightAction={
             <Pressable
               onPress={() => setSearching(true)}
@@ -198,70 +210,20 @@ const TransactionsScreen: FC = () => {
         />
       )}
 
-      <ScrollView
-        ref={scrollRef}
+      <DayGroupList
+        listRef={listRef}
+        groups={monthData.groups}
+        ListHeaderComponent={summaryCard}
+        highlightedId={highlightedId}
+        scrollTarget={scrollTarget}
+        emptyText={
+          searching && keyword.trim().length > 0
+            ? t('transactions.emptySearch')
+            : undefined
+        }
+        style={[styles.scroll, { backgroundColor: palette.background }]}
         contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        {/* Monthly Summary Card */}
-        <View
-          style={[
-            styles.summaryCard,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}>
-          <View style={styles.summaryItem}>
-            <Text
-              style={[styles.summaryLabel, { color: palette.textSecondary }]}>
-              {t('transactions.monthlyExpense')}
-            </Text>
-            <Text style={[styles.summaryValue, { color: palette.expense }]}>
-              {formatCurrency(monthData.expenseTotal)}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.dividerVertical,
-              { backgroundColor: palette.border },
-            ]}
-          />
-          <View style={styles.summaryItem}>
-            <Text
-              style={[styles.summaryLabel, { color: palette.textSecondary }]}>
-              {t('transactions.monthlyIncome')}
-            </Text>
-            <Text style={[styles.summaryValue, { color: palette.income }]}>
-              {formatCurrency(monthData.incomeTotal)}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.dividerVertical,
-              { backgroundColor: palette.border },
-            ]}
-          />
-          <View style={styles.summaryItem}>
-            <Text
-              style={[styles.summaryLabel, { color: palette.textSecondary }]}>
-              {t('transactions.monthlyBalance')}
-            </Text>
-            <Text style={[styles.summaryValue, { color: palette.text }]}>
-              {formatCurrency(balanceTotal)}
-            </Text>
-          </View>
-        </View>
-
-        {/* Daily Grouped List */}
-        <View
-          onLayout={(e) => {
-            listOffsetYRef.current = e.nativeEvent.layout.y;
-          }}>
-          <DayGroupList
-            groups={monthData.groups}
-            highlightedId={highlightedId}
-            onItemLayout={handleItemLayout}
-          />
-        </View>
-      </ScrollView>
+      />
     </SafeAreaView>
   );
 };
@@ -272,12 +234,16 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
   },
+  scroll: {
+    flex: 1,
+  },
   searchHeader: {
     height: 54,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
     gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   searchBox: {
     flex: 1,
@@ -299,34 +265,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   scrollContent: {
+    paddingTop: 12,
     paddingHorizontal: 16,
     paddingBottom: 24,
-    gap: 16,
-  },
-  summaryCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 14,
-    paddingHorizontal: 8,
-  },
-  summaryItem: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 4,
-  },
-  summaryLabel: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  summaryValue: {
-    fontSize: 16,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  dividerVertical: {
-    width: StyleSheet.hairlineWidth,
-    height: 28,
   },
 });

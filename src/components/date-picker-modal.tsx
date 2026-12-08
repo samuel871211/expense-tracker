@@ -205,12 +205,14 @@ export const DatePickerModal: FC<DatePickerModalProps> = ({
   const listRef = useRef<ComponentRef<typeof FlatList<MonthItem>>>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // 元件卸載時清除延遲關閉 Modal 的 timer，避免卸載後仍觸發 onClose
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
 
+  // Modal 開啟時將 FlatList 透過 ref 捲動定位到已選日期所屬的月份頁
   useEffect(() => {
     if (visible) {
       const targetIdx = getMonthIndex(value, anchorDate);
