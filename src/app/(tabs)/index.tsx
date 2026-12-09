@@ -22,9 +22,15 @@ import { MonthBar } from '@/components/month-bar';
 import { MonthlySummaryCard } from '@/components/monthly-summary-card';
 import { usePalette } from '@/constants/palette';
 import { useDataSync } from '@/db/provider';
-import { getMonthTransactions } from '@/db/repository';
+import {
+  countAllTransactions,
+  getMonthTransactions,
+  getSetting,
+} from '@/db/repository';
+import { SETTING_KEY } from '@/db/schema';
 import type { DayGroup } from '@/db/types';
 import { t } from '@/i18n';
+import { getBackupStatus, shareBackupJson } from '@/utils/backup-helper';
 
 const MONTH_STEP = {
   prev: -1,
@@ -35,7 +41,7 @@ type MonthStep = (typeof MONTH_STEP)[keyof typeof MONTH_STEP];
 
 const TransactionsScreen: FC = () => {
   const db = useSQLiteContext();
-  const { version } = useDataSync();
+  const { version, notifyChange } = useDataSync();
   const palette = usePalette();
   const params = useLocalSearchParams<{
     jumpYear?: string;
@@ -50,6 +56,10 @@ const TransactionsScreen: FC = () => {
   const [keyword, setKeyword] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(null);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  const [totalTxCount, setTotalTxCount] = useState(0);
+  const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
   const [monthData, setMonthData] = useState<{
     expenseTotal: number;
     incomeTotal: number;
@@ -83,6 +93,26 @@ const TransactionsScreen: FC = () => {
       active = false;
     };
   }, [db, year, month, searching, keyword, version]);
+
+  // 與外部 SQLite 同步：載入上次備份時間與總交易筆數以判斷是否顯示 7 天備份提醒
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      getSetting(db, SETTING_KEY.lastBackupAt),
+      countAllTransactions(db),
+    ])
+      .then(([backupAt, txTotal]) => {
+        if (!active) return;
+        setLastBackupAt(backupAt);
+        setTotalTxCount(txTotal);
+      })
+      .catch((error) => {
+        console.error('[TransactionsScreen] 載入備份狀態失敗', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, version]);
 
   // 元件卸載時清除高亮 timer，避免 memory leak 或更新已卸載狀態
   useEffect(() => {
@@ -135,13 +165,95 @@ const TransactionsScreen: FC = () => {
   }
 
   const isSearchSummary = searching && keyword.trim().length > 0;
+  const backupStatus = getBackupStatus(lastBackupAt);
+  const showBackupReminder =
+    !searching &&
+    !backupBannerDismissed &&
+    totalTxCount > 0 &&
+    backupStatus.isOverdue;
+
+  async function handleQuickBackup() {
+    if (isExportingBackup) return;
+    setIsExportingBackup(true);
+    try {
+      await shareBackupJson({
+        db,
+        onAfterBackup: notifyChange,
+      });
+    } finally {
+      setIsExportingBackup(false);
+    }
+  }
 
   const summaryCard = (
-    <MonthlySummaryCard
-      incomeTotal={monthData.incomeTotal}
-      expenseTotal={monthData.expenseTotal}
-      isSearchSummary={isSearchSummary}
-    />
+    <View style={styles.headerBlock}>
+      {showBackupReminder && (
+        <View
+          style={[
+            styles.backupBanner,
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.expense + '44',
+            },
+          ]}>
+          <View
+            style={[
+              styles.backupBannerIcon,
+              { backgroundColor: palette.expenseSoft },
+            ]}>
+            <Ionicons
+              name="cloud-upload-outline"
+              size={18}
+              color={palette.expense}
+            />
+          </View>
+          <View style={styles.backupBannerBody}>
+            <Text
+              style={[styles.backupBannerTitle, { color: palette.text }]}
+              numberOfLines={1}>
+              {backupStatus.daysSinceBackup !== null
+                ? t('transactions.backupReminderOverdueTitle', {
+                    days: backupStatus.daysSinceBackup,
+                  })
+                : t('transactions.backupReminderNeverTitle')}
+            </Text>
+            <Text
+              style={[
+                styles.backupBannerDesc,
+                { color: palette.textSecondary },
+              ]}
+              numberOfLines={2}>
+              {t('transactions.backupReminderDesc')}
+            </Text>
+          </View>
+          <Pressable
+            disabled={isExportingBackup}
+            onPress={handleQuickBackup}
+            style={({ pressed }) => [
+              styles.backupActionBtn,
+              {
+                backgroundColor: palette.primary,
+                opacity: isExportingBackup ? 0.5 : pressed ? 0.85 : 1,
+              },
+            ]}>
+            <Text style={styles.backupActionText}>
+              {t('transactions.backupNow')}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setBackupBannerDismissed(true)}
+            hitSlop={8}
+            style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}>
+            <Ionicons name="close" size={18} color={palette.textMuted} />
+          </Pressable>
+        </View>
+      )}
+      <MonthlySummaryCard
+        incomeTotal={monthData.incomeTotal}
+        expenseTotal={monthData.expenseTotal}
+        isSearchSummary={isSearchSummary}
+      />
+    </View>
   );
 
   return (
@@ -268,5 +380,46 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingHorizontal: 16,
     paddingBottom: 24,
+  },
+  headerBlock: {
+    gap: 12,
+  },
+  backupBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    gap: 10,
+  },
+  backupBannerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupBannerBody: {
+    flex: 1,
+    gap: 2,
+  },
+  backupBannerTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  backupBannerDesc: {
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  backupActionBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  backupActionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

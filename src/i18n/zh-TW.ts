@@ -45,6 +45,10 @@ export const ZH_TW = {
   'transactions.totalBalance': '合計結餘',
   'transactions.emptyMonth': '本月尚無明細紀錄',
   'transactions.emptySearch': '找不到符合條件的紀錄',
+  'transactions.backupReminderNeverTitle': '尚未備份記帳資料',
+  'transactions.backupReminderOverdueTitle': '已 {days} 天未備份',
+  'transactions.backupReminderDesc': '建議每 7 天匯出 JSON 備份，確保資料安全',
+  'transactions.backupNow': '立即備份',
 
   // Stats Tab
   'stats.monthlyExpenseTitle': '每月支出',
@@ -125,8 +129,15 @@ export const ZH_TW = {
   'settings.categoryCountSub': '共 {count} 個類別',
   'settings.addExpenseCategory': '新增支出類別',
   'settings.addIncomeCategory': '新增收入類別',
+  'settings.sortCategories': '調整排序',
+  'settings.doneSortingCategories': '完成排序',
+  'settings.categoryRowLabel': '第 {row} 排',
+  'settings.reorderFailed': '儲存類別排序失敗',
   'settings.backupTitle': '資料備份與還原',
   'settings.backupSub': 'JSON 匯出備份 · 匯入還原',
+  'settings.backupNeverSub': '尚未備份 · 建議定期匯出 JSON',
+  'settings.backupTodaySub': '上次備份：今天 ({date})',
+  'settings.backupDaysAgoSub': '上次備份：{days} 天前 ({date})',
   'settings.exportJsonTitle': '匯出備份 (JSON)',
   'settings.exportJsonSub': '完整備份所有帳戶、初始餘額與記帳明細',
   'settings.exportJsonDesc':

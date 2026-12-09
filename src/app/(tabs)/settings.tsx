@@ -1,8 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import * as DocumentPicker from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
+import { File } from 'expo-file-system';
 import { useSQLiteContext } from 'expo-sqlite';
 import { type FC, useEffect, useRef, useState } from 'react';
 import {
@@ -29,23 +28,33 @@ import {
   usePalette,
   useThemeMode,
 } from '@/constants/palette';
-import {
-  exportBackupJson,
-  restoreBackupJson,
-  validateBackupJson,
-} from '@/db/backup';
+import { restoreBackupJson, validateBackupJson } from '@/db/backup';
 import { useDataSync } from '@/db/provider';
 import {
+  countAllTransactions,
   countCategoryTransactions,
   createCategory,
   deleteCategory,
   getCategories,
+  getSetting,
+  reorderCategories,
   updateCategory,
 } from '@/db/repository';
+import { SETTING_KEY } from '@/db/schema';
 import { CATEGORY_TYPE, type Category, type CategoryType } from '@/db/types';
 import { t } from '@/i18n';
-import { formatBackupFileName } from '@/utils/format';
+import { getBackupStatus, shareBackupJson } from '@/utils/backup-helper';
 import { noop } from '@/utils/noop';
+
+const GRID_COLUMNS = 4;
+const GRID_ITEM_WIDTH = `${100 / GRID_COLUMNS}%` as const;
+
+const SORT_DIRECTION = {
+  up: -1,
+  down: 1,
+} as const;
+
+type SortDirection = (typeof SORT_DIRECTION)[keyof typeof SORT_DIRECTION];
 
 const ACCORDION_KEY = {
   theme: 'theme',
@@ -67,6 +76,15 @@ const SettingsScreen: FC = () => {
   const [categories, setCategories] = useState<Category[]>([]);
   const [showHiddenExpense, setShowHiddenExpense] = useState(false);
   const [showHiddenIncome, setShowHiddenIncome] = useState(false);
+  const [sortingType, setSortingType] = useState<CategoryType | null>(null);
+  const [activeSortId, setActiveSortId] = useState<number | null>(null);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  const [txCount, setTxCount] = useState(0);
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const categoriesRef = useRef<Category[]>([]);
+  const reorderQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingReorderCountRef = useRef(0);
+  const reorderEpochRef = useRef(0);
 
   const [iconModalVisible, setIconModalVisible] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState<number | null>(
@@ -85,15 +103,29 @@ const SettingsScreen: FC = () => {
   );
   const importBusyRef = useRef(false);
 
-  // 與外部 SQLite 同步：掛載或資料異動時非同步重新查詢所有收支類別
+  // 與外部 SQLite 同步：掛載或資料異動時非同步重新查詢所有收支類別與備份狀態
   useEffect(() => {
     let active = true;
-    getCategories(db)
-      .then((rows) => {
-        if (active) setCategories(rows);
+    const fetchEpoch = reorderEpochRef.current;
+    Promise.all([
+      getCategories(db),
+      getSetting(db, SETTING_KEY.lastBackupAt),
+      countAllTransactions(db),
+    ])
+      .then(([rows, backupAt, totalTx]) => {
+        if (!active) return;
+        if (
+          fetchEpoch === reorderEpochRef.current &&
+          pendingReorderCountRef.current === 0
+        ) {
+          categoriesRef.current = rows;
+          setCategories(rows);
+        }
+        setLastBackupAt(backupAt);
+        setTxCount(totalTx);
       })
       .catch((error) => {
-        console.error('[SettingsScreen] 載入類別失敗', error);
+        console.error('[SettingsScreen] 載入設定頁資料失敗', error);
         if (active) Alert.alert(t('common.error'), t('common.loadError'));
       });
     return () => {
@@ -114,7 +146,73 @@ const SettingsScreen: FC = () => {
 
   function toggleAccordion(key: AccordionKey) {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setSortingType(null);
+    setActiveSortId(null);
     setExpanded((prev) => (prev === key ? null : key));
+  }
+
+  function startSorting(type: CategoryType) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setSortingType(type);
+    setActiveSortId(null);
+  }
+
+  function finishSorting() {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setSortingType(null);
+    setActiveSortId(null);
+  }
+
+  function moveCategory(params: {
+    type: CategoryType;
+    id: number;
+    direction: SortDirection;
+    showHidden: boolean;
+  }) {
+    const { type, id, direction, showHidden } = params;
+    setActiveSortId(id);
+
+    const current = categoriesRef.current;
+    const visibleTypeIds = current
+      .filter((c) => c.type === type && (showHidden || !c.isHidden))
+      .map((c) => c.id);
+    const pos = visibleTypeIds.indexOf(id);
+    const swapPos = pos + direction;
+    if (pos < 0 || swapPos < 0 || swapPos >= visibleTypeIds.length) return;
+
+    const idxA = current.findIndex((c) => c.id === visibleTypeIds[pos]);
+    const idxB = current.findIndex((c) => c.id === visibleTypeIds[swapPos]);
+    const next = [...current];
+    [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
+
+    categoriesRef.current = next;
+    setCategories(next);
+
+    const orderedTypeIds = next
+      .filter((c) => c.type === type)
+      .map((c) => c.id);
+
+    reorderEpochRef.current += 1;
+    pendingReorderCountRef.current += 1;
+    reorderQueueRef.current = reorderQueueRef.current
+      .then(() => reorderCategories(db, orderedTypeIds))
+      .then(() => {
+        pendingReorderCountRef.current -= 1;
+        if (pendingReorderCountRef.current === 0) {
+          notifyChange();
+        }
+      })
+      .catch((error) => {
+        pendingReorderCountRef.current = Math.max(
+          pendingReorderCountRef.current - 1,
+          0,
+        );
+        console.error('[SettingsScreen] 儲存類別排序失敗', error);
+        Alert.alert(t('common.error'), t('settings.reorderFailed'));
+        if (pendingReorderCountRef.current === 0) {
+          notifyChange();
+        }
+      });
   }
 
   function openAddCategory(type: CategoryType) {
@@ -221,41 +319,15 @@ const SettingsScreen: FC = () => {
   }
 
   async function handleExportJson() {
+    if (isExportingBackup) return;
+    setIsExportingBackup(true);
     try {
-      const available = await Sharing.isAvailableAsync();
-      if (!available) {
-        Alert.alert(t('common.error'), t('settings.exportUnavailable'));
-        return;
-      }
-      // 清除前一次匯出遺留的暫存備份檔（不於 shareAsync 後立刻刪，避免 Android 目標 App 尚未讀完）
-      try {
-        for (const entry of Paths.cache.list()) {
-          if (
-            entry instanceof File &&
-            entry.name.startsWith('expense-tracker-backup-') &&
-            entry.name.endsWith('.json')
-          ) {
-            entry.delete();
-          }
-        }
-      } catch (cleanupError) {
-        console.error('[SettingsScreen] 清理舊備份暫存檔失敗', cleanupError);
-      }
-
-      const payload = await exportBackupJson(db);
-      const fileName = formatBackupFileName(new Date());
-      const file = new File(Paths.cache, fileName);
-      file.create({ overwrite: true });
-      await file.write(JSON.stringify(payload, null, 2));
-      await Sharing.shareAsync(file.uri, {
-        mimeType: 'application/json',
-        dialogTitle: t('settings.exportJsonTitle'),
+      await shareBackupJson({
+        db,
+        onAfterBackup: notifyChange,
       });
-    } catch (error) {
-      Alert.alert(
-        t('settings.exportFailed'),
-        error instanceof Error ? error.message : t('common.error'),
-      );
+    } finally {
+      setIsExportingBackup(false);
     }
   }
 
@@ -369,45 +441,217 @@ const SettingsScreen: FC = () => {
     const { type, list, showHidden, onToggleShowHidden, addLabel } = params;
     const hiddenCount = list.filter((c) => c.isHidden).length;
     const visibleList = list.filter((c) => showHidden || !c.isHidden);
+    const isSortingThisType = sortingType === type;
+    const btnRipple = isDark
+      ? 'rgba(255, 255, 255, 0.22)'
+      : palette.primary + '33';
 
     return (
       <View style={[styles.accordionBody, { borderTopColor: palette.border }]}>
-        <View style={styles.fourColGrid}>
-          {visibleList.map((cat) => (
-            <View key={cat.id} style={styles.fourColItem}>
-              <Pressable
-                onPress={() => openEditCategory(cat)}
-                android_ripple={{
-                  color: cat.color + '33',
-                  borderless: false,
-                  foreground: true,
-                }}
-                style={({ pressed }) => [
-                  styles.catGridCell,
-                  {
-                    backgroundColor: palette.background,
-                    borderColor: palette.border,
-                    opacity: cat.isHidden ? 0.55 : 1,
-                    transform: [{ scale: pressed ? 0.94 : 1 }],
-                  },
-                ]}>
-                <View
-                  style={[
-                    styles.catIconWrap,
-                    { backgroundColor: cat.color + '1F' },
-                  ]}>
-                  <Ionicons name={cat.icon} size={20} color={cat.color} />
+        {isSortingThisType ? (
+          <View style={styles.sortListWrap}>
+            {visibleList.map((cat, idx) => {
+              const isRowStart = idx % GRID_COLUMNS === 0;
+              const rowNumber = Math.floor(idx / GRID_COLUMNS) + 1;
+              const isFirst = idx === 0;
+              const isLast = idx === visibleList.length - 1;
+              const isFocused = activeSortId === cat.id;
+
+              return (
+                <View key={cat.id}>
+                  {isRowStart && (
+                    <View
+                      style={[
+                        styles.rowGroupHeader,
+                        idx > 0 && { marginTop: 8 },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.rowGroupHeaderText,
+                          { color: palette.textMuted },
+                        ]}>
+                        {t('settings.categoryRowLabel', { row: rowNumber })}
+                      </Text>
+                      <View
+                        style={[
+                          styles.rowGroupLine,
+                          { backgroundColor: palette.border },
+                        ]}
+                      />
+                    </View>
+                  )}
+                  <Pressable
+                    onPress={() => setActiveSortId(cat.id)}
+                    style={[
+                      styles.sortRow,
+                      {
+                        backgroundColor: isFocused
+                          ? palette.primarySoft
+                          : palette.background,
+                        borderColor: isFocused
+                          ? palette.primary + '55'
+                          : palette.border,
+                        borderLeftWidth: isFocused ? 4 : StyleSheet.hairlineWidth,
+                        borderLeftColor: isFocused
+                          ? palette.primary
+                          : palette.border,
+                        paddingLeft: isFocused ? 9 : 12,
+                      },
+                    ]}>
+                    <View
+                      style={[
+                        styles.sortCatIconWrap,
+                        {
+                          backgroundColor: cat.color + '1F',
+                          opacity: cat.isHidden ? 0.55 : 1,
+                        },
+                      ]}>
+                      <Ionicons name={cat.icon} size={18} color={cat.color} />
+                    </View>
+                    <View style={styles.sortCatBody}>
+                      <Text
+                        style={[
+                          styles.sortCatName,
+                          {
+                            color: isFocused
+                              ? palette.primary
+                              : cat.isHidden
+                                ? palette.textMuted
+                                : palette.text,
+                          },
+                        ]}
+                        numberOfLines={1}>
+                        {cat.name}
+                      </Text>
+                      {cat.isHidden && (
+                        <View
+                          style={[
+                            styles.hiddenBadge,
+                            { backgroundColor: palette.surfaceSecondary },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.hiddenBadgeText,
+                              { color: palette.textMuted },
+                            ]}>
+                            {t('accounts.hiddenBadge')}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <View style={styles.sortControls}>
+                      <Pressable
+                        disabled={isFirst}
+                        onPress={() =>
+                          moveCategory({
+                            type,
+                            id: cat.id,
+                            direction: SORT_DIRECTION.up,
+                            showHidden,
+                          })
+                        }
+                        android_ripple={{
+                          color: btnRipple,
+                          borderless: false,
+                          foreground: true,
+                        }}
+                        style={({ pressed }) => [
+                          styles.sortBtn,
+                          {
+                            backgroundColor: isFocused
+                              ? palette.surface
+                              : palette.surfaceSecondary,
+                            borderColor: isFocused
+                              ? palette.primary + '55'
+                              : 'transparent',
+                            opacity: isFirst ? 0.28 : 1,
+                            transform: [{ scale: !isFirst && pressed ? 0.92 : 1 }],
+                          },
+                        ]}>
+                        <Ionicons
+                          name="arrow-up"
+                          size={19}
+                          color={isFocused ? palette.primary : palette.text}
+                        />
+                      </Pressable>
+                      <Pressable
+                        disabled={isLast}
+                        onPress={() =>
+                          moveCategory({
+                            type,
+                            id: cat.id,
+                            direction: SORT_DIRECTION.down,
+                            showHidden,
+                          })
+                        }
+                        android_ripple={{
+                          color: btnRipple,
+                          borderless: false,
+                          foreground: true,
+                        }}
+                        style={({ pressed }) => [
+                          styles.sortBtn,
+                          {
+                            backgroundColor: isFocused
+                              ? palette.surface
+                              : palette.surfaceSecondary,
+                            borderColor: isFocused
+                              ? palette.primary + '55'
+                              : 'transparent',
+                            opacity: isLast ? 0.28 : 1,
+                            transform: [{ scale: !isLast && pressed ? 0.92 : 1 }],
+                          },
+                        ]}>
+                        <Ionicons
+                          name="arrow-down"
+                          size={19}
+                          color={isFocused ? palette.primary : palette.text}
+                        />
+                      </Pressable>
+                    </View>
+                  </Pressable>
                 </View>
-                <Text
-                  style={[styles.catGridLabel, { color: palette.text }]}
-                  maxFontSizeMultiplier={1.15}
-                  numberOfLines={1}>
-                  {cat.name}
-                </Text>
-              </Pressable>
-            </View>
-          ))}
-        </View>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.fourColGrid}>
+            {visibleList.map((cat) => (
+              <View key={cat.id} style={styles.fourColItem}>
+                <Pressable
+                  onPress={() => openEditCategory(cat)}
+                  android_ripple={{
+                    color: cat.color + '33',
+                    borderless: false,
+                    foreground: true,
+                  }}
+                  style={({ pressed }) => [
+                    styles.catGridCell,
+                    {
+                      backgroundColor: palette.background,
+                      borderColor: palette.border,
+                      opacity: cat.isHidden ? 0.55 : 1,
+                      transform: [{ scale: pressed ? 0.94 : 1 }],
+                    },
+                  ]}>
+                  <View
+                    style={[
+                      styles.catIconWrap,
+                      { backgroundColor: cat.color + '1F' },
+                    ]}>
+                    <Ionicons name={cat.icon} size={20} color={cat.color} />
+                  </View>
+                  <Text
+                    style={[styles.catGridLabel, { color: palette.text }]}
+                    maxFontSizeMultiplier={1.15}
+                    numberOfLines={1}>
+                    {cat.name}
+                  </Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
 
         {hiddenCount > 0 && (
           <Pressable
@@ -430,25 +674,76 @@ const SettingsScreen: FC = () => {
           </Pressable>
         )}
 
-        <Pressable
-          onPress={() => openAddCategory(type)}
-          android_ripple={{
-            color: palette.primary + '22',
-            borderless: false,
-            foreground: true,
-          }}
-          style={({ pressed }) => [
-            styles.addCategoryBtn,
-            {
-              backgroundColor: palette.primarySoft,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}>
-          <Ionicons name="add" size={18} color={palette.primary} />
-          <Text style={[styles.addCategoryText, { color: palette.primary }]}>
-            {addLabel}
-          </Text>
-        </Pressable>
+        {isSortingThisType ? (
+          <Pressable
+            onPress={finishSorting}
+            android_ripple={{
+              color: 'rgba(255, 255, 255, 0.24)',
+              borderless: false,
+              foreground: true,
+            }}
+            style={({ pressed }) => [
+              styles.addCategoryBtn,
+              {
+                backgroundColor: palette.primary,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}>
+            <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+            <Text style={[styles.addCategoryText, { color: '#FFFFFF' }]}>
+              {t('settings.doneSortingCategories')}
+            </Text>
+          </Pressable>
+        ) : (
+          <View style={styles.categoryFooterRow}>
+            <Pressable
+              onPress={() => openAddCategory(type)}
+              android_ripple={{
+                color: palette.primary + '22',
+                borderless: false,
+                foreground: true,
+              }}
+              style={({ pressed }) => [
+                styles.categoryFooterBtn,
+                {
+                  flex: 1,
+                  backgroundColor: palette.primarySoft,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}>
+              <Ionicons name="add" size={18} color={palette.primary} />
+              <Text style={[styles.addCategoryText, { color: palette.primary }]}>
+                {addLabel}
+              </Text>
+            </Pressable>
+            {visibleList.length > 1 && (
+              <Pressable
+                onPress={() => startSorting(type)}
+                android_ripple={{
+                  color: rippleColor,
+                  borderless: false,
+                  foreground: true,
+                }}
+                style={({ pressed }) => [
+                  styles.categoryFooterBtn,
+                  styles.sortTriggerBtn,
+                  {
+                    backgroundColor: palette.surfaceSecondary,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}>
+                <Ionicons
+                  name="swap-vertical-outline"
+                  size={16}
+                  color={palette.text}
+                />
+                <Text style={[styles.addCategoryText, { color: palette.text }]}>
+                  {t('settings.sortCategories')}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
       </View>
     );
   }
@@ -457,6 +752,27 @@ const SettingsScreen: FC = () => {
     if (preference === THEME_PREFERENCE.system) return t('settings.themeSystem');
     if (preference === THEME_PREFERENCE.light) return t('settings.themeLight');
     return t('settings.themeDark');
+  })();
+
+  const backupStatus = getBackupStatus(lastBackupAt);
+  const isBackupOverdue = txCount > 0 && backupStatus.isOverdue;
+
+  const backupSubLabel = (() => {
+    if (backupStatus.formattedDate !== null && backupStatus.daysSinceBackup !== null) {
+      if (backupStatus.daysSinceBackup === 0) {
+        return t('settings.backupTodaySub', {
+          date: backupStatus.formattedDate,
+        });
+      }
+      return t('settings.backupDaysAgoSub', {
+        days: backupStatus.daysSinceBackup,
+        date: backupStatus.formattedDate,
+      });
+    }
+    if (txCount > 0) {
+      return t('settings.backupNeverSub');
+    }
+    return t('settings.backupSub');
   })();
 
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
@@ -683,22 +999,44 @@ const SettingsScreen: FC = () => {
             <View
               style={[
                 styles.headerIcon,
-                { backgroundColor: palette.primarySoft },
+                {
+                  backgroundColor: isBackupOverdue
+                    ? palette.expenseSoft
+                    : palette.primarySoft,
+                },
               ]}>
               <Ionicons
                 name="cloud-download-outline"
                 size={18}
-                color={palette.primary}
+                color={isBackupOverdue ? palette.expense : palette.primary}
               />
+              {isBackupOverdue && (
+                <View
+                  style={[
+                    styles.backupAlertDot,
+                    {
+                      backgroundColor: palette.expense,
+                      borderColor: palette.surface,
+                    },
+                  ]}
+                />
+              )}
             </View>
             <View style={styles.headerBody}>
               <Text style={[styles.accordionTitle, { color: palette.text }]}>
                 {t('settings.backupTitle')}
               </Text>
               <Text
-                style={[styles.accordionSub, { color: palette.textSecondary }]}
+                style={[
+                  styles.accordionSub,
+                  {
+                    color: isBackupOverdue
+                      ? palette.expense
+                      : palette.textSecondary,
+                  },
+                ]}
                 numberOfLines={1}>
-                {t('settings.backupSub')}
+                {backupSubLabel}
               </Text>
             </View>
             <Ionicons
@@ -726,13 +1064,14 @@ const SettingsScreen: FC = () => {
                   },
                 ]}>
                 <Pressable
+                  disabled={isExportingBackup}
                   onPress={handleExportJson}
                   android_ripple={{
                     color: rippleColor,
                     borderless: false,
                     foreground: true,
                   }}
-                  style={styles.menuRow}>
+                  style={[styles.menuRow, isExportingBackup && { opacity: 0.5 }]}>
                   <View
                     style={[
                       styles.menuIcon,
@@ -1062,7 +1401,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   fourColItem: {
-    width: '25%',
+    width: GRID_ITEM_WIDTH,
     padding: 4,
   },
   catGridCell: {
@@ -1098,9 +1437,105 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
   },
+  categoryFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 12,
+  },
+  categoryFooterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  sortTriggerBtn: {
+    paddingHorizontal: 14,
+  },
   addCategoryText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  sortListWrap: {
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  rowGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  rowGroupHeaderText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  rowGroupLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+  },
+  sortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  sortCatIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sortCatBody: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sortCatName: {
+    fontSize: 14,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  hiddenBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  hiddenBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  sortControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sortBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  backupAlertDot: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
   },
   backupBody: {
     borderTopWidth: StyleSheet.hairlineWidth,

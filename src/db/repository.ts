@@ -390,6 +390,21 @@ export async function deleteCategory(
   await db.runAsync('DELETE FROM categories WHERE id = ?', id);
 }
 
+export async function reorderCategories(
+  db: SQLiteDatabase,
+  orderedIds: readonly number[],
+): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    for (let i = 0; i < orderedIds.length; i += 1) {
+      await db.runAsync(
+        'UPDATE categories SET sort_order = ? WHERE id = ?',
+        i + 1,
+        orderedIds[i],
+      );
+    }
+  });
+}
+
 // ============================================================================
 // Transactions
 // ============================================================================
@@ -640,6 +655,15 @@ export async function deleteTransaction(
   id: number,
 ): Promise<void> {
   await db.runAsync('DELETE FROM transactions WHERE id = ?', id);
+}
+
+export async function countAllTransactions(
+  db: SQLiteDatabase,
+): Promise<number> {
+  const row = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM transactions',
+  );
+  return row?.count ?? 0;
 }
 
 // ============================================================================
