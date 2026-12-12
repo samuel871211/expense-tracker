@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { type FC, useEffect, useState } from 'react';
+import { type ComponentRef, type FC, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -83,6 +84,8 @@ const TransactionFormScreen: FC = () => {
   const [toAccountId, setToAccountId] = useState<number | null>(null);
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const amountInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const noteInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [initialSnapshot, setInitialSnapshot] = useState<{
     type: TransactionType;
     isoDate: string;
@@ -189,11 +192,33 @@ const TransactionFormScreen: FC = () => {
     return normalizedNote !== initialSnapshot.note;
   })();
 
+  function dismissInputs() {
+    amountInputRef.current?.blur();
+    noteInputRef.current?.blur();
+    Keyboard.dismiss();
+  }
+
+  function handleOpenDateModal() {
+    dismissInputs();
+    setDateModalVisible(true);
+  }
+
+  function handleOpenAccountDrawer(target: AccountDrawerTarget) {
+    dismissInputs();
+    setAccountDrawerTarget(target);
+  }
+
+  function handleOpenCategoryDrawer() {
+    dismissInputs();
+    setCategoryDrawerVisible(true);
+  }
+
   function handleAmountChange(text: string) {
     setAmount(formatAmountInput(text));
   }
 
   function handleTypeChange(nextType: TransactionType) {
+    dismissInputs();
     setType(nextType);
     if (nextType === TRANSACTION_TYPE.transfer) return;
     const nextCats = allCategories.filter(
@@ -392,6 +417,7 @@ const TransactionFormScreen: FC = () => {
           <View style={styles.amountInputRow}>
             <Text style={[styles.currencySign, { color: accentColor }]}>$</Text>
             <TextInput
+              ref={amountInputRef}
               value={amount}
               onChangeText={handleAmountChange}
               keyboardType="number-pad"
@@ -410,7 +436,7 @@ const TransactionFormScreen: FC = () => {
           ]}>
           {/* Date */}
           <Pressable
-            onPress={() => setDateModalVisible(true)}
+            onPress={handleOpenDateModal}
             style={({ pressed }) => [
               styles.selectorRow,
               { opacity: pressed ? 0.72 : 1 },
@@ -431,7 +457,7 @@ const TransactionFormScreen: FC = () => {
 
           {/* Account / From Account */}
           <Pressable
-            onPress={() => setAccountDrawerTarget('account')}
+            onPress={() => handleOpenAccountDrawer(ACCOUNT_DRAWER_TARGET.account)}
             style={({ pressed }) => [
               styles.selectorRow,
               { opacity: pressed ? 0.72 : 1 },
@@ -464,7 +490,9 @@ const TransactionFormScreen: FC = () => {
           {/* To Account (Transfer) OR Category (Expense/Income) */}
           {type === 'transfer' ? (
             <Pressable
-              onPress={() => setAccountDrawerTarget('toAccount')}
+              onPress={() =>
+                handleOpenAccountDrawer(ACCOUNT_DRAWER_TARGET.toAccount)
+              }
               style={({ pressed }) => [
                 styles.selectorRow,
                 { opacity: pressed ? 0.72 : 1 },
@@ -491,7 +519,7 @@ const TransactionFormScreen: FC = () => {
             </Pressable>
           ) : (
             <Pressable
-              onPress={() => setCategoryDrawerVisible(true)}
+              onPress={handleOpenCategoryDrawer}
               style={({ pressed }) => [
                 styles.selectorRow,
                 { opacity: pressed ? 0.72 : 1 },
@@ -540,6 +568,7 @@ const TransactionFormScreen: FC = () => {
             {t('txForm.noteLabel')}
           </Text>
           <TextInput
+            ref={noteInputRef}
             value={note}
             onChangeText={setNote}
             multiline
