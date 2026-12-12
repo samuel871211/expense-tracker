@@ -58,6 +58,14 @@ const ACCOUNT_DRAWER_TARGET = {
 type AccountDrawerTarget =
   (typeof ACCOUNT_DRAWER_TARGET)[keyof typeof ACCOUNT_DRAWER_TARGET];
 
+const TEXT_INPUT_FIELD = {
+  amount: 'amount',
+  note: 'note',
+} as const;
+
+type TextInputField =
+  (typeof TEXT_INPUT_FIELD)[keyof typeof TEXT_INPUT_FIELD];
+
 const TransactionFormScreen: FC = () => {
   const db = useSQLiteContext();
   const { notifyChange } = useDataSync();
@@ -84,6 +92,7 @@ const TransactionFormScreen: FC = () => {
   const [toAccountId, setToAccountId] = useState<number | null>(null);
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const [focusedInput, setFocusedInput] = useState<TextInputField | null>(null);
   const amountInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const noteInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [initialSnapshot, setInitialSnapshot] = useState<{
@@ -192,7 +201,11 @@ const TransactionFormScreen: FC = () => {
     return normalizedNote !== initialSnapshot.note;
   })();
 
+  const isAmountFocused = focusedInput === TEXT_INPUT_FIELD.amount;
+  const isNoteFocused = focusedInput === TEXT_INPUT_FIELD.note;
+
   function dismissInputs() {
+    setFocusedInput(null);
     amountInputRef.current?.blur();
     noteInputRef.current?.blur();
     Keyboard.dismiss();
@@ -211,6 +224,14 @@ const TransactionFormScreen: FC = () => {
   function handleOpenCategoryDrawer() {
     dismissInputs();
     setCategoryDrawerVisible(true);
+  }
+
+  function handleFocusAmountInput() {
+    amountInputRef.current?.focus();
+  }
+
+  function handleFocusNoteInput() {
+    noteInputRef.current?.focus();
   }
 
   function handleAmountChange(text: string) {
@@ -410,7 +431,12 @@ const TransactionFormScreen: FC = () => {
         </View>
 
         {/* Amount Card */}
-        <View style={[styles.amountCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+        <Pressable
+          onPress={handleFocusAmountInput}
+          style={[
+            styles.amountCard,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}>
           <Text style={[styles.amountLabel, { color: palette.textSecondary }]}>
             {t('txForm.amountLabel')}
           </Text>
@@ -420,13 +446,25 @@ const TransactionFormScreen: FC = () => {
               ref={amountInputRef}
               value={amount}
               onChangeText={handleAmountChange}
+              onFocus={() => setFocusedInput(TEXT_INPUT_FIELD.amount)}
+              onBlur={() =>
+                setFocusedInput((prev) =>
+                  prev === TEXT_INPUT_FIELD.amount ? null : prev,
+                )
+              }
               keyboardType="number-pad"
               placeholder="0"
               placeholderTextColor={palette.textMuted}
               style={[styles.amountInput, { color: accentColor }]}
             />
           </View>
-        </View>
+          {isAmountFocused && (
+            <View
+              pointerEvents="none"
+              style={[styles.cardFocusBorder, { borderColor: palette.primary }]}
+            />
+          )}
+        </Pressable>
 
         {/* Selector Group Card: Date + Account + (ToAccount or Category) */}
         <View
@@ -563,7 +601,12 @@ const TransactionFormScreen: FC = () => {
         </View>
 
         {/* Note */}
-        <View style={[styles.fieldCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+        <Pressable
+          onPress={handleFocusNoteInput}
+          style={[
+            styles.fieldCard,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}>
           <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
             {t('txForm.noteLabel')}
           </Text>
@@ -571,11 +614,23 @@ const TransactionFormScreen: FC = () => {
             ref={noteInputRef}
             value={note}
             onChangeText={setNote}
+            onFocus={() => setFocusedInput(TEXT_INPUT_FIELD.note)}
+            onBlur={() =>
+              setFocusedInput((prev) =>
+                prev === TEXT_INPUT_FIELD.note ? null : prev,
+              )
+            }
             multiline
             textAlignVertical="top"
             style={[styles.noteInput, { color: palette.text }]}
           />
-        </View>
+          {isNoteFocused && (
+            <View
+              pointerEvents="none"
+              style={[styles.cardFocusBorder, { borderColor: palette.primary }]}
+            />
+          )}
+        </Pressable>
       </ScrollView>
 
       {/* Bottom Save Bar */}
@@ -688,6 +743,11 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: 16,
     gap: 6,
+  },
+  cardFocusBorder: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 16,
+    borderWidth: 1.5,
   },
   amountLabel: {
     fontSize: 12,
