@@ -5,7 +5,8 @@ import { type ComponentRef, type FC, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
-  KeyboardAvoidingView,
+  type KeyboardEvent,
+  type LayoutChangeEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -93,6 +94,12 @@ const TransactionFormScreen: FC = () => {
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [focusedInput, setFocusedInput] = useState<TextInputField | null>(null);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+  const baseContainerHeightRef = useRef(0);
+  const currentContainerHeightRef = useRef(0);
+  const isKeyboardVisibleRef = useRef(false);
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const amountInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const noteInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [initialSnapshot, setInitialSnapshot] = useState<{
@@ -203,6 +210,77 @@ const TransactionFormScreen: FC = () => {
 
   const isAmountFocused = focusedInput === TEXT_INPUT_FIELD.amount;
   const isNoteFocused = focusedInput === TEXT_INPUT_FIELD.note;
+  const isNoteFloating = isNoteFocused && isKeyboardVisible;
+
+  // 監聽系統鍵盤顯示與收合事件，計算鍵盤覆蓋高度
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent =
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    function handleKeyboardShow(event: KeyboardEvent) {
+      isKeyboardVisibleRef.current = true;
+      setIsKeyboardVisible(true);
+
+      const imeHeight =
+        Platform.OS === 'android'
+          ? event.endCoordinates.height + insets.bottom
+          : event.endCoordinates.height;
+
+      const systemShrink =
+        baseContainerHeightRef.current > 0 &&
+        currentContainerHeightRef.current > 0
+          ? Math.max(
+              0,
+              baseContainerHeightRef.current -
+                currentContainerHeightRef.current,
+            )
+          : 0;
+
+      setKeyboardOverlap(Math.max(0, imeHeight - systemShrink));
+    }
+
+    function handleKeyboardHide() {
+      isKeyboardVisibleRef.current = false;
+      setIsKeyboardVisible(false);
+      setKeyboardOverlap(0);
+      noteInputRef.current?.blur();
+    }
+
+    const showSub = Keyboard.addListener(showEvent, handleKeyboardShow);
+    const hideSub = Keyboard.addListener(hideEvent, handleKeyboardHide);
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [insets.bottom]);
+
+  function handleContainerLayout(event: LayoutChangeEvent) {
+    const nextHeight = event.nativeEvent.layout.height;
+    currentContainerHeightRef.current = nextHeight;
+    if (!isKeyboardVisibleRef.current && nextHeight > 0) {
+      baseContainerHeightRef.current = nextHeight;
+    }
+  }
+
+  // 備註浮貼於鍵盤上方時，自動捲動至表單底部確保備註欄位貼齊鍵盤上緣
+  // Android 原生 EditText focus 與鍵盤展開動畫完成後會觸發自動捲動至第一行游標，
+  // 因此在動畫結束後再次呼叫 scrollToEnd 確保完整露出備註卡片底緣
+  useEffect(() => {
+    if (!isNoteFloating) return;
+    const frameId = requestAnimationFrame(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    });
+    const timerId = setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }, 250);
+    return () => {
+      cancelAnimationFrame(frameId);
+      clearTimeout(timerId);
+    };
+  }, [isNoteFloating, keyboardOverlap]);
 
   function dismissInputs() {
     setFocusedInput(null);
@@ -371,9 +449,15 @@ const TransactionFormScreen: FC = () => {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, { backgroundColor: palette.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <View
+      onLayout={handleContainerLayout}
+      style={[
+        styles.container,
+        {
+          backgroundColor: palette.background,
+          paddingBottom: isNoteFloating ? keyboardOverlap : 0,
+        },
+      ]}>
       <Stack.Screen
         options={{
           title: isEditMode ? t('txForm.editTitle') : t('txForm.addTitle'),
@@ -397,7 +481,21 @@ const TransactionFormScreen: FC = () => {
         }}
       />
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        ref={scrollViewRef}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isNoteFloating && styles.scrollContentFloatingNote,
+        ]}
+        onLayout={() => {
+          if (isNoteFloating) {
+            scrollViewRef.current?.scrollToEnd({ animated: false });
+          }
+        }}
+        onContentSizeChange={() => {
+          if (isNoteFloating) {
+            scrollViewRef.current?.scrollToEnd({ animated: false });
+          }
+        }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         {/* Type Segmented Control */}
@@ -605,6 +703,7 @@ const TransactionFormScreen: FC = () => {
           onPress={handleFocusNoteInput}
           style={[
             styles.fieldCard,
+            isNoteFloating && styles.noteCardFloating,
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}>
           <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
@@ -634,28 +733,30 @@ const TransactionFormScreen: FC = () => {
       </ScrollView>
 
       {/* Bottom Save Bar */}
-      <View
-        style={[
-          styles.footer,
-          {
-            backgroundColor: palette.surface,
-            borderTopColor: palette.border,
-            paddingBottom: insets.bottom + 12,
-          },
-        ]}>
-        <Pressable
-          disabled={!isDirty}
-          onPress={handleSave}
-          style={({ pressed }) => [
-            styles.saveBtn,
+      {!isNoteFloating && (
+        <View
+          style={[
+            styles.footer,
             {
-              backgroundColor: palette.primary,
-              opacity: !isDirty ? 0.4 : pressed ? 0.85 : 1,
+              backgroundColor: palette.surface,
+              borderTopColor: palette.border,
+              paddingBottom: insets.bottom + 12,
             },
           ]}>
-          <Text style={styles.saveBtnText}>{t('common.save')}</Text>
-        </Pressable>
-      </View>
+          <Pressable
+            disabled={!isDirty}
+            onPress={handleSave}
+            style={({ pressed }) => [
+              styles.saveBtn,
+              {
+                backgroundColor: palette.primary,
+                opacity: !isDirty ? 0.4 : pressed ? 0.85 : 1,
+              },
+            ]}>
+            <Text style={styles.saveBtnText}>{t('common.save')}</Text>
+          </Pressable>
+        </View>
+      )}
 
       <DatePickerModal
         visible={dateModalVisible}
@@ -708,11 +809,13 @@ const TransactionFormScreen: FC = () => {
         onSelect={setCategoryId}
         onClose={() => setCategoryDrawerVisible(false)}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 };
 
 export default TransactionFormScreen;
+
+const SECTION_GAP = 14;
 
 const styles = StyleSheet.create({
   container: {
@@ -721,7 +824,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 24,
-    gap: 14,
+    gap: SECTION_GAP,
+  },
+  scrollContentFloatingNote: {
+    flexGrow: 1,
+    paddingBottom: 0,
   },
   typeBar: {
     flexDirection: 'row',
@@ -811,6 +918,10 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 8,
   },
+  noteCardFloating: {
+    marginTop: 'auto',
+    marginBottom: SECTION_GAP,
+  },
   fieldLabel: {
     fontSize: 12,
     fontWeight: '600',
@@ -819,6 +930,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 22,
     minHeight: 72,
+    maxHeight: 160,
     paddingVertical: 4,
   },
   footer: {
