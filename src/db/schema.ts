@@ -5,6 +5,8 @@ export const DB_NAME = 'expense-tracker.db';
 export const SETTING_KEY = {
   themePreference: 'themePreference',
   lastBackupAt: 'lastBackupAt',
+  expenseCategoryColumns: 'expenseCategoryColumns',
+  incomeCategoryColumns: 'incomeCategoryColumns',
 } as const;
 
 export type SettingKey = (typeof SETTING_KEY)[keyof typeof SETTING_KEY];

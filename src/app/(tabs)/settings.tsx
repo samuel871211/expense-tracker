@@ -38,16 +38,34 @@ import {
   getCategories,
   getSetting,
   reorderCategories,
+  setSetting,
   updateCategory,
 } from '@/db/repository';
 import { SETTING_KEY } from '@/db/schema';
-import { CATEGORY_TYPE, type Category, type CategoryType } from '@/db/types';
+import {
+  CATEGORY_GRID_COLUMNS,
+  CATEGORY_TYPE,
+  type Category,
+  type CategoryGridColumns,
+  type CategoryType,
+  DEFAULT_CATEGORY_GRID_COLUMNS,
+  getCategoryGridItemWidth,
+  parseCategoryGridColumns,
+} from '@/db/types';
 import { t } from '@/i18n';
 import { getBackupStatus, shareBackupJson } from '@/utils/backup-helper';
 import { noop } from '@/utils/noop';
 
-const GRID_COLUMNS = 4;
-const GRID_ITEM_WIDTH = `${100 / GRID_COLUMNS}%` as const;
+const ICON_GRID_COLUMNS = 4;
+const ICON_GRID_ITEM_WIDTH = `${100 / ICON_GRID_COLUMNS}%` as const;
+
+const CATEGORY_COLUMN_OPTIONS = [
+  CATEGORY_GRID_COLUMNS.two,
+  CATEGORY_GRID_COLUMNS.three,
+  CATEGORY_GRID_COLUMNS.four,
+] as const;
+
+const PREVIEW_ROW_INDICES = [0, 1] as const;
 
 const SORT_DIRECTION = {
   up: -1,
@@ -76,6 +94,12 @@ const SettingsScreen: FC = () => {
   const [categories, setCategories] = useState<Category[]>([]);
   const [showHiddenExpense, setShowHiddenExpense] = useState(false);
   const [showHiddenIncome, setShowHiddenIncome] = useState(false);
+  const [expenseColumns, setExpenseColumns] = useState<CategoryGridColumns>(
+    DEFAULT_CATEGORY_GRID_COLUMNS,
+  );
+  const [incomeColumns, setIncomeColumns] = useState<CategoryGridColumns>(
+    DEFAULT_CATEGORY_GRID_COLUMNS,
+  );
   const [sortingType, setSortingType] = useState<CategoryType | null>(null);
   const [activeSortId, setActiveSortId] = useState<number | null>(null);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
@@ -111,8 +135,10 @@ const SettingsScreen: FC = () => {
       getCategories(db),
       getSetting(db, SETTING_KEY.lastBackupAt),
       countAllTransactions(db),
+      getSetting(db, SETTING_KEY.expenseCategoryColumns),
+      getSetting(db, SETTING_KEY.incomeCategoryColumns),
     ])
-      .then(([rows, backupAt, totalTx]) => {
+      .then(([rows, backupAt, totalTx, rawExpenseCols, rawIncomeCols]) => {
         if (!active) return;
         if (
           fetchEpoch === reorderEpochRef.current &&
@@ -123,6 +149,8 @@ const SettingsScreen: FC = () => {
         }
         setLastBackupAt(backupAt);
         setTxCount(totalTx);
+        setExpenseColumns(parseCategoryGridColumns(rawExpenseCols));
+        setIncomeColumns(parseCategoryGridColumns(rawIncomeCols));
       })
       .catch((error) => {
         console.error('[SettingsScreen] 載入設定頁資料失敗', error);
@@ -161,6 +189,29 @@ const SettingsScreen: FC = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setSortingType(null);
     setActiveSortId(null);
+  }
+
+  function handleChangeCategoryColumns(
+    type: CategoryType,
+    nextColumns: CategoryGridColumns,
+  ) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const settingKey =
+      type === CATEGORY_TYPE.expense
+        ? SETTING_KEY.expenseCategoryColumns
+        : SETTING_KEY.incomeCategoryColumns;
+    if (type === CATEGORY_TYPE.expense) {
+      setExpenseColumns(nextColumns);
+    } else {
+      setIncomeColumns(nextColumns);
+    }
+    setSetting({ db, key: settingKey, value: String(nextColumns) })
+      .then(notifyChange)
+      .catch((error) => {
+        console.error('[SettingsScreen] 儲存類別欄數設定失敗', error);
+        Alert.alert(t('common.error'), t('common.loadError'));
+        notifyChange();
+      });
   }
 
   function moveCategory(params: {
@@ -434,11 +485,12 @@ const SettingsScreen: FC = () => {
   function renderCategoryGrid(params: {
     type: CategoryType;
     list: readonly Category[];
+    columns: CategoryGridColumns;
     showHidden: boolean;
     onToggleShowHidden: () => void;
-    addLabel: string;
   }) {
-    const { type, list, showHidden, onToggleShowHidden, addLabel } = params;
+    const { type, list, columns, showHidden, onToggleShowHidden } = params;
+    const itemWidth = getCategoryGridItemWidth(columns);
     const hiddenCount = list.filter((c) => c.isHidden).length;
     const visibleList = list.filter((c) => showHidden || !c.isHidden);
     const isSortingThisType = sortingType === type;
@@ -448,11 +500,76 @@ const SettingsScreen: FC = () => {
 
     return (
       <View style={[styles.accordionBody, { borderTopColor: palette.border }]}>
+        <View style={styles.columnSelectorWrap}>
+          <Text
+            style={[
+              styles.columnSelectorLabel,
+              { color: palette.textSecondary },
+            ]}>
+            {t('settings.categoryColumnsLabel')}
+          </Text>
+          <View style={styles.columnOptionRow}>
+            {CATEGORY_COLUMN_OPTIONS.map((col) => {
+              const active = columns === col;
+              return (
+                <Pressable
+                  key={col}
+                  onPress={() => handleChangeCategoryColumns(type, col)}
+                  android_ripple={{
+                    color: btnRipple,
+                    borderless: false,
+                    foreground: true,
+                  }}
+                  style={({ pressed }) => [
+                    styles.columnOptionCard,
+                    {
+                      backgroundColor: active
+                        ? palette.primarySoft
+                        : palette.background,
+                      borderColor: active ? palette.primary : palette.border,
+                      transform: [{ scale: pressed ? 0.96 : 1 }],
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.columnOptionTitle,
+                      { color: active ? palette.primary : palette.text },
+                    ]}>
+                    {t('settings.categoryColumnsOption', { count: col })}
+                  </Text>
+                  <View style={styles.columnPreviewBox}>
+                    {PREVIEW_ROW_INDICES.map((rowIdx) => (
+                      <View key={rowIdx} style={styles.columnPreviewRow}>
+                        {Array.from({ length: col }, (_, cellIdx) => (
+                          <View
+                            key={cellIdx}
+                            style={[
+                              styles.columnPreviewCell,
+                              {
+                                backgroundColor: active
+                                  ? palette.primary + '33'
+                                  : palette.surfaceSecondary,
+                                borderColor: active
+                                  ? palette.primary
+                                  : palette.border,
+                              },
+                            ]}
+                          />
+                        ))}
+                      </View>
+                    ))}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
         {isSortingThisType ? (
           <View style={styles.sortListWrap}>
             {visibleList.map((cat, idx) => {
-              const isRowStart = idx % GRID_COLUMNS === 0;
-              const rowNumber = Math.floor(idx / GRID_COLUMNS) + 1;
+              const isRowStart = idx % columns === 0;
+              const rowNumber = Math.floor(idx / columns) + 1;
               const isFirst = idx === 0;
               const isLast = idx === visibleList.length - 1;
               const isFocused = activeSortId === cat.id;
@@ -615,9 +732,11 @@ const SettingsScreen: FC = () => {
             })}
           </View>
         ) : (
-          <View style={styles.fourColGrid}>
+          <View style={styles.categoryGrid}>
             {visibleList.map((cat) => (
-              <View key={cat.id} style={styles.fourColItem}>
+              <View
+                key={cat.id}
+                style={[styles.categoryGridItem, { width: itemWidth }]}>
                 <Pressable
                   onPress={() => openEditCategory(cat)}
                   android_ripple={{
@@ -713,7 +832,7 @@ const SettingsScreen: FC = () => {
               ]}>
               <Ionicons name="add" size={18} color={palette.primary} />
               <Text style={[styles.addCategoryText, { color: palette.primary }]}>
-                {addLabel}
+                {t('common.add')}
               </Text>
             </Pressable>
             {visibleList.length > 1 && (
@@ -726,8 +845,8 @@ const SettingsScreen: FC = () => {
                 }}
                 style={({ pressed }) => [
                   styles.categoryFooterBtn,
-                  styles.sortTriggerBtn,
                   {
+                    flex: 1,
                     backgroundColor: palette.surfaceSecondary,
                     opacity: pressed ? 0.8 : 1,
                   },
@@ -926,9 +1045,9 @@ const SettingsScreen: FC = () => {
             renderCategoryGrid({
               type: CATEGORY_TYPE.expense,
               list: expenseCategories,
+              columns: expenseColumns,
               showHidden: showHiddenExpense,
               onToggleShowHidden: () => setShowHiddenExpense((v) => !v),
-              addLabel: t('settings.addExpenseCategory'),
             })}
         </View>
 
@@ -976,9 +1095,9 @@ const SettingsScreen: FC = () => {
             renderCategoryGrid({
               type: CATEGORY_TYPE.income,
               list: incomeCategories,
+              columns: incomeColumns,
               showHidden: showHiddenIncome,
               onToggleShowHidden: () => setShowHiddenIncome((v) => !v),
-              addLabel: t('settings.addIncomeCategory'),
             })}
         </View>
 
@@ -1395,13 +1514,56 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  fourColGrid: {
+  columnSelectorWrap: {
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  columnSelectorLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  columnOptionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  columnOptionCard: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    alignItems: 'center',
+    gap: 7,
+    overflow: 'hidden',
+  },
+  columnOptionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  columnPreviewBox: {
+    width: '100%',
+    gap: 4,
+  },
+  columnPreviewRow: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  columnPreviewCell: {
+    flex: 1,
+    height: 11,
+    borderRadius: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  categoryGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     paddingHorizontal: 8,
   },
+  categoryGridItem: {
+    padding: 4,
+  },
   fourColItem: {
-    width: GRID_ITEM_WIDTH,
+    width: ICON_GRID_ITEM_WIDTH,
     padding: 4,
   },
   catGridCell: {
@@ -1452,9 +1614,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 12,
     overflow: 'hidden',
-  },
-  sortTriggerBtn: {
-    paddingHorizontal: 14,
   },
   addCategoryText: {
     fontSize: 13,

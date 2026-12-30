@@ -24,6 +24,34 @@ export const CATEGORY_TYPE = {
 
 export type CategoryType = (typeof CATEGORY_TYPE)[keyof typeof CATEGORY_TYPE];
 
+export const CATEGORY_GRID_COLUMNS = {
+  two: 2,
+  three: 3,
+  four: 4,
+} as const;
+
+export type CategoryGridColumns =
+  (typeof CATEGORY_GRID_COLUMNS)[keyof typeof CATEGORY_GRID_COLUMNS];
+
+export const DEFAULT_CATEGORY_GRID_COLUMNS: CategoryGridColumns =
+  CATEGORY_GRID_COLUMNS.four;
+
+export function parseCategoryGridColumns(
+  raw: string | null | undefined,
+): CategoryGridColumns {
+  if (raw === '2') return CATEGORY_GRID_COLUMNS.two;
+  if (raw === '3') return CATEGORY_GRID_COLUMNS.three;
+  return CATEGORY_GRID_COLUMNS.four;
+}
+
+export function getCategoryGridItemWidth(
+  columns: CategoryGridColumns,
+): `${number}%` {
+  if (columns === CATEGORY_GRID_COLUMNS.two) return '50%';
+  if (columns === CATEGORY_GRID_COLUMNS.three) return '33.3333%';
+  return '25%';
+}
+
 export interface Account {
   id: number;
   name: string;

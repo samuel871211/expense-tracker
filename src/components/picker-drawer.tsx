@@ -12,7 +12,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getAccountTypeVisual } from '@/constants/icons';
 import { useIsDark, usePalette } from '@/constants/palette';
-import { ACCOUNT_TYPE, type Account, type AccountType, type Category } from '@/db/types';
+import {
+  ACCOUNT_TYPE,
+  type Account,
+  type AccountType,
+  type Category,
+  type CategoryGridColumns,
+  DEFAULT_CATEGORY_GRID_COLUMNS,
+  getCategoryGridItemWidth,
+} from '@/db/types';
 import { t } from '@/i18n';
 
 const CLOSE_DELAY_MS = 140;
@@ -190,6 +198,7 @@ interface CategoryPickerDrawerProps {
   visible: boolean;
   title: string;
   categories: readonly Category[];
+  columns?: CategoryGridColumns;
   selectedId: number | null;
   onSelect: (categoryId: number) => void;
   onClose: () => void;
@@ -199,6 +208,7 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
   visible,
   title,
   categories,
+  columns = DEFAULT_CATEGORY_GRID_COLUMNS,
   selectedId,
   onSelect,
   onClose,
@@ -206,6 +216,7 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const closeWithDelay = useDelayedClose(onClose);
+  const itemWidth = getCategoryGridItemWidth(columns);
 
   return (
     <Modal
@@ -244,7 +255,9 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
               {categories.map((cat) => {
                 const active = cat.id === selectedId;
                 return (
-                  <View key={cat.id} style={styles.fourColItem}>
+                  <View
+                    key={cat.id}
+                    style={[styles.categoryGridItem, { width: itemWidth }]}>
                     <Pressable
                       onPress={() => {
                         onSelect(cat.id);
@@ -368,8 +381,7 @@ const styles = StyleSheet.create({
     width: '33.3333%',
     padding: 4,
   },
-  fourColItem: {
-    width: '25%',
+  categoryGridItem: {
     padding: 4,
   },
   accountCell: {

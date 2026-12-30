@@ -33,13 +33,18 @@ import {
   deleteTransaction,
   getAccountsWithBalances,
   getCategories,
+  getSetting,
   getTransactionById,
   updateTransaction,
 } from '@/db/repository';
+import { SETTING_KEY } from '@/db/schema';
 import {
   type Account,
   CATEGORY_TYPE,
   type Category,
+  type CategoryGridColumns,
+  DEFAULT_CATEGORY_GRID_COLUMNS,
+  parseCategoryGridColumns,
   TRANSACTION_TYPE,
   type TransactionType,
 } from '@/db/types';
@@ -80,6 +85,10 @@ const TransactionFormScreen: FC = () => {
 
   const [allAccounts, setAllAccounts] = useState<Account[]>([]);
   const [allCategories, setAllCategories] = useState<Category[]>([]);
+  const [expenseCategoryColumns, setExpenseCategoryColumns] =
+    useState<CategoryGridColumns>(DEFAULT_CATEGORY_GRID_COLUMNS);
+  const [incomeCategoryColumns, setIncomeCategoryColumns] =
+    useState<CategoryGridColumns>(DEFAULT_CATEGORY_GRID_COLUMNS);
 
   const [type, setType] = useState<TransactionType>(TRANSACTION_TYPE.expense);
   const [date, setDate] = useState(() => new Date());
@@ -121,11 +130,15 @@ const TransactionFormScreen: FC = () => {
       isEditMode && editId !== null
         ? getTransactionById(db, editId)
         : Promise.resolve(null),
+      getSetting(db, SETTING_KEY.expenseCategoryColumns),
+      getSetting(db, SETTING_KEY.incomeCategoryColumns),
     ])
-      .then(([accounts, categories, existing]) => {
+      .then(([accounts, categories, existing, rawExpenseCols, rawIncomeCols]) => {
         if (!active) return;
         setAllAccounts(accounts);
         setAllCategories(categories);
+        setExpenseCategoryColumns(parseCategoryGridColumns(rawExpenseCols));
+        setIncomeCategoryColumns(parseCategoryGridColumns(rawIncomeCols));
 
         const activeAccounts = accounts.filter((a) => !a.isHidden);
 
@@ -805,6 +818,11 @@ const TransactionFormScreen: FC = () => {
             : t('txForm.pickIncomeCategoryTitle')
         }
         categories={activeCategories}
+        columns={
+          type === TRANSACTION_TYPE.income
+            ? incomeCategoryColumns
+            : expenseCategoryColumns
+        }
         selectedId={categoryId}
         onSelect={setCategoryId}
         onClose={() => setCategoryDrawerVisible(false)}
