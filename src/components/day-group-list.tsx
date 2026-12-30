@@ -1,10 +1,12 @@
 import { router } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import {
   type FC,
   type ReactElement,
   type RefObject,
   useEffect,
   useRef,
+  useState,
 } from 'react';
 import {
   FlatList,
@@ -18,7 +20,19 @@ import {
 
 import { TransactionRow } from '@/components/transaction-row';
 import { usePalette } from '@/constants/palette';
-import type { DayGroup, TransactionItem } from '@/db/types';
+import { useDataSync } from '@/db/provider';
+import { getSetting } from '@/db/repository';
+import { SETTING_KEY } from '@/db/schema';
+import {
+  DEFAULT_TRANSACTION_NOTE_DISPLAY,
+  DEFAULT_TRANSACTION_ROW_LAYOUT,
+  type DayGroup,
+  parseTransactionNoteDisplay,
+  parseTransactionRowLayout,
+  type TransactionItem,
+  type TransactionNoteDisplay,
+  type TransactionRowLayout,
+} from '@/db/types';
 import { t } from '@/i18n';
 import { formatCurrency } from '@/utils/format';
 
@@ -98,13 +112,41 @@ export const DayGroupList: FC<DayGroupListProps> = ({
   emptyText,
   keyboardShouldPersistTaps = 'handled',
 }) => {
+  const db = useSQLiteContext();
+  const { version } = useDataSync();
   const palette = usePalette();
   const internalRef = useRef<FlatList<DayListRow>>(null);
   const activeRef = listRef ?? internalRef;
   const lastHandledKeyRef = useRef<string | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [rowLayout, setRowLayout] = useState<TransactionRowLayout>(
+    DEFAULT_TRANSACTION_ROW_LAYOUT,
+  );
+  const [noteDisplay, setNoteDisplay] = useState<TransactionNoteDisplay>(
+    DEFAULT_TRANSACTION_NOTE_DISPLAY,
+  );
 
   const rows = flattenDayGroups(groups);
+
+  // 與外部 SQLite 同步：讀取明細頁版面樣式與備註顯示設定
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      getSetting(db, SETTING_KEY.transactionRowLayout),
+      getSetting(db, SETTING_KEY.transactionNoteDisplay),
+    ])
+      .then(([rawLayout, rawNoteDisplay]) => {
+        if (!active) return;
+        setRowLayout(parseTransactionRowLayout(rawLayout));
+        setNoteDisplay(parseTransactionNoteDisplay(rawNoteDisplay));
+      })
+      .catch((error) => {
+        console.error('[DayGroupList] 載入明細版面設定失敗', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, version]);
 
   // 元件卸載時清除 scrollToIndex 重試 timer，避免卸載後操作列表
   useEffect(() => {
@@ -175,6 +217,8 @@ export const DayGroupList: FC<DayGroupListProps> = ({
         <TransactionRow
           item={row.item}
           highlighted={highlightedId === itemIdStr}
+          layout={rowLayout}
+          noteDisplay={noteDisplay}
           onPress={() =>
             router.push({
               pathname: '/transaction-form',
@@ -195,6 +239,7 @@ export const DayGroupList: FC<DayGroupListProps> = ({
     <FlatList
       ref={activeRef}
       data={rows}
+      extraData={`${rowLayout}:${noteDisplay}`}
       keyExtractor={(row) => row.key}
       renderItem={renderRow}
       ListHeaderComponent={ListHeaderComponent}

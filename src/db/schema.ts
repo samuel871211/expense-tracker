@@ -7,6 +7,8 @@ export const SETTING_KEY = {
   lastBackupAt: 'lastBackupAt',
   expenseCategoryColumns: 'expenseCategoryColumns',
   incomeCategoryColumns: 'incomeCategoryColumns',
+  transactionRowLayout: 'transactionRowLayout',
+  transactionNoteDisplay: 'transactionNoteDisplay',
 } as const;
 
 export type SettingKey = (typeof SETTING_KEY)[keyof typeof SETTING_KEY];

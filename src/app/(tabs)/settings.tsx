@@ -49,11 +49,20 @@ import {
   type CategoryGridColumns,
   type CategoryType,
   DEFAULT_CATEGORY_GRID_COLUMNS,
+  DEFAULT_TRANSACTION_NOTE_DISPLAY,
+  DEFAULT_TRANSACTION_ROW_LAYOUT,
   getCategoryGridItemWidth,
   parseCategoryGridColumns,
+  parseTransactionNoteDisplay,
+  parseTransactionRowLayout,
+  TRANSACTION_NOTE_DISPLAY,
+  TRANSACTION_ROW_LAYOUT,
+  type TransactionNoteDisplay,
+  type TransactionRowLayout,
 } from '@/db/types';
 import { t } from '@/i18n';
 import { getBackupStatus, shareBackupJson } from '@/utils/backup-helper';
+import { formatCurrency } from '@/utils/format';
 import { noop } from '@/utils/noop';
 
 const ICON_GRID_COLUMNS = 4;
@@ -67,6 +76,17 @@ const CATEGORY_COLUMN_OPTIONS = [
 
 const PREVIEW_ROW_INDICES = [0, 1] as const;
 
+const TX_LAYOUT_OPTIONS = [
+  TRANSACTION_ROW_LAYOUT.inline,
+  TRANSACTION_ROW_LAYOUT.stacked,
+] as const;
+
+const TX_NOTE_DISPLAY_OPTIONS = [
+  TRANSACTION_NOTE_DISPLAY.multiline,
+  TRANSACTION_NOTE_DISPLAY.singleLine,
+  TRANSACTION_NOTE_DISPLAY.hidden,
+] as const;
+
 const SORT_DIRECTION = {
   up: -1,
   down: 1,
@@ -76,6 +96,7 @@ type SortDirection = (typeof SORT_DIRECTION)[keyof typeof SORT_DIRECTION];
 
 const ACCORDION_KEY = {
   theme: 'theme',
+  txLayout: 'txLayout',
   expense: 'expense',
   income: 'income',
   backup: 'backup',
@@ -99,6 +120,12 @@ const SettingsScreen: FC = () => {
   );
   const [incomeColumns, setIncomeColumns] = useState<CategoryGridColumns>(
     DEFAULT_CATEGORY_GRID_COLUMNS,
+  );
+  const [txRowLayout, setTxRowLayout] = useState<TransactionRowLayout>(
+    DEFAULT_TRANSACTION_ROW_LAYOUT,
+  );
+  const [txNoteDisplay, setTxNoteDisplay] = useState<TransactionNoteDisplay>(
+    DEFAULT_TRANSACTION_NOTE_DISPLAY,
   );
   const [sortingType, setSortingType] = useState<CategoryType | null>(null);
   const [activeSortId, setActiveSortId] = useState<number | null>(null);
@@ -137,21 +164,35 @@ const SettingsScreen: FC = () => {
       countAllTransactions(db),
       getSetting(db, SETTING_KEY.expenseCategoryColumns),
       getSetting(db, SETTING_KEY.incomeCategoryColumns),
+      getSetting(db, SETTING_KEY.transactionRowLayout),
+      getSetting(db, SETTING_KEY.transactionNoteDisplay),
     ])
-      .then(([rows, backupAt, totalTx, rawExpenseCols, rawIncomeCols]) => {
-        if (!active) return;
-        if (
-          fetchEpoch === reorderEpochRef.current &&
-          pendingReorderCountRef.current === 0
-        ) {
-          categoriesRef.current = rows;
-          setCategories(rows);
-        }
-        setLastBackupAt(backupAt);
-        setTxCount(totalTx);
-        setExpenseColumns(parseCategoryGridColumns(rawExpenseCols));
-        setIncomeColumns(parseCategoryGridColumns(rawIncomeCols));
-      })
+      .then(
+        ([
+          rows,
+          backupAt,
+          totalTx,
+          rawExpenseCols,
+          rawIncomeCols,
+          rawTxRowLayout,
+          rawTxNoteDisplay,
+        ]) => {
+          if (!active) return;
+          if (
+            fetchEpoch === reorderEpochRef.current &&
+            pendingReorderCountRef.current === 0
+          ) {
+            categoriesRef.current = rows;
+            setCategories(rows);
+          }
+          setLastBackupAt(backupAt);
+          setTxCount(totalTx);
+          setExpenseColumns(parseCategoryGridColumns(rawExpenseCols));
+          setIncomeColumns(parseCategoryGridColumns(rawIncomeCols));
+          setTxRowLayout(parseTransactionRowLayout(rawTxRowLayout));
+          setTxNoteDisplay(parseTransactionNoteDisplay(rawTxNoteDisplay));
+        },
+      )
       .catch((error) => {
         console.error('[SettingsScreen] 載入設定頁資料失敗', error);
         if (active) Alert.alert(t('common.error'), t('common.loadError'));
@@ -209,6 +250,38 @@ const SettingsScreen: FC = () => {
       .then(notifyChange)
       .catch((error) => {
         console.error('[SettingsScreen] 儲存類別欄數設定失敗', error);
+        Alert.alert(t('common.error'), t('common.loadError'));
+        notifyChange();
+      });
+  }
+
+  function handleChangeTxRowLayout(nextLayout: TransactionRowLayout) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setTxRowLayout(nextLayout);
+    setSetting({
+      db,
+      key: SETTING_KEY.transactionRowLayout,
+      value: nextLayout,
+    })
+      .then(notifyChange)
+      .catch((error) => {
+        console.error('[SettingsScreen] 儲存明細版面設定失敗', error);
+        Alert.alert(t('common.error'), t('common.loadError'));
+        notifyChange();
+      });
+  }
+
+  function handleChangeTxNoteDisplay(nextNoteDisplay: TransactionNoteDisplay) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setTxNoteDisplay(nextNoteDisplay);
+    setSetting({
+      db,
+      key: SETTING_KEY.transactionNoteDisplay,
+      value: nextNoteDisplay,
+    })
+      .then(notifyChange)
+      .catch((error) => {
+        console.error('[SettingsScreen] 儲存備註顯示設定失敗', error);
         Alert.alert(t('common.error'), t('common.loadError'));
         notifyChange();
       });
@@ -997,6 +1070,282 @@ const SettingsScreen: FC = () => {
           )}
         </View>
 
+        {/* Accordion 0.5: Transaction List Layout */}
+        <View
+          style={[
+            styles.accordionCard,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}>
+          <Pressable
+            onPress={() => toggleAccordion(ACCORDION_KEY.txLayout)}
+            android_ripple={{
+              color: rippleColor,
+              borderless: false,
+              foreground: true,
+            }}
+            style={styles.accordionHeader}>
+            <View
+              style={[
+                styles.headerIcon,
+                { backgroundColor: palette.primarySoft },
+              ]}>
+              <Ionicons
+                name="list-outline"
+                size={18}
+                color={palette.primary}
+              />
+            </View>
+            <View style={styles.headerBody}>
+              <Text style={[styles.accordionTitle, { color: palette.text }]}>
+                {t('settings.txLayoutTitle')}
+              </Text>
+            </View>
+            <Ionicons
+              name={
+                expanded === ACCORDION_KEY.txLayout
+                  ? 'chevron-up'
+                  : 'chevron-down'
+              }
+              size={20}
+              color={palette.textMuted}
+            />
+          </Pressable>
+
+          {expanded === ACCORDION_KEY.txLayout && (
+            <View
+              style={[
+                styles.txLayoutBody,
+                { borderTopColor: palette.border },
+              ]}>
+              <View style={styles.txLayoutSection}>
+                <Text
+                  style={[
+                    styles.columnSelectorLabel,
+                    { color: palette.textSecondary },
+                  ]}>
+                  {t('settings.txLayoutPresetLabel')}
+                </Text>
+                <View style={styles.txLayoutPresetList}>
+                  {TX_LAYOUT_OPTIONS.map((layoutOpt) => {
+                    const active = txRowLayout === layoutOpt;
+                    const isStacked =
+                      layoutOpt === TRANSACTION_ROW_LAYOUT.stacked;
+                    const showPreviewNote =
+                      txNoteDisplay !== TRANSACTION_NOTE_DISPLAY.hidden;
+                    const previewNoteLines =
+                      txNoteDisplay === TRANSACTION_NOTE_DISPLAY.singleLine
+                        ? 1
+                        : undefined;
+                    const previewHasMultiLines = isStacked || showPreviewNote;
+                    const presetTitle = isStacked
+                      ? t('settings.txLayoutStacked')
+                      : t('settings.txLayoutInline');
+
+                    return (
+                      <Pressable
+                        key={layoutOpt}
+                        onPress={() => handleChangeTxRowLayout(layoutOpt)}
+                        android_ripple={{
+                          color: isDark
+                            ? 'rgba(255, 255, 255, 0.16)'
+                            : palette.primary + '22',
+                          borderless: false,
+                          foreground: true,
+                        }}
+                        style={({ pressed }) => [
+                          styles.txPresetCard,
+                          {
+                            backgroundColor: active
+                              ? palette.primarySoft
+                              : palette.background,
+                            borderColor: active
+                              ? palette.primary
+                              : palette.border,
+                            transform: [{ scale: pressed ? 0.985 : 1 }],
+                          },
+                        ]}>
+                        <View style={styles.txPresetHeader}>
+                          <Ionicons
+                            name={
+                              active
+                                ? 'checkmark-circle'
+                                : 'ellipse-outline'
+                            }
+                            size={17}
+                            color={
+                              active ? palette.primary : palette.textMuted
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.txPresetTitle,
+                              {
+                                color: active
+                                  ? palette.primary
+                                  : palette.text,
+                              },
+                            ]}>
+                            {presetTitle}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.txPreviewRow,
+                            !previewHasMultiLines && styles.txPreviewRowCentered,
+                            {
+                              backgroundColor: palette.surface,
+                              borderColor: active
+                                ? palette.primary + '44'
+                                : palette.border,
+                            },
+                          ]}>
+                          <View
+                            style={[
+                              styles.txPreviewBadge,
+                              {
+                                backgroundColor: palette.expenseSoft,
+                              },
+                            ]}>
+                            <Ionicons
+                              name="restaurant-outline"
+                              size={14}
+                              color={palette.expense}
+                            />
+                          </View>
+
+                          <View style={styles.txPreviewBody}>
+                            <View style={styles.txPreviewTopRow}>
+                              <View style={styles.txPreviewTitleRow}>
+                                <Text
+                                  style={[
+                                    styles.txPreviewCategory,
+                                    { color: palette.text },
+                                  ]}
+                                  numberOfLines={1}>
+                                  {t('settings.txLayoutPreviewCategory')}
+                                </Text>
+                                {!isStacked && (
+                                  <View
+                                    style={[
+                                      styles.txPreviewAccountPill,
+                                      {
+                                        backgroundColor:
+                                          palette.surfaceSecondary,
+                                      },
+                                    ]}>
+                                    <Text
+                                      style={[
+                                        styles.txPreviewAccountText,
+                                        { color: palette.textSecondary },
+                                      ]}
+                                      numberOfLines={1}>
+                                      {t('settings.txLayoutPreviewAccount')}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+
+                              <Text
+                                style={[
+                                  styles.txPreviewAmount,
+                                  { color: palette.expense },
+                                ]}>
+                                {formatCurrency(-165)}
+                              </Text>
+                            </View>
+
+                            {isStacked && (
+                              <View
+                                style={[
+                                  styles.txPreviewAccountPill,
+                                  styles.txPreviewAccountPillStacked,
+                                  {
+                                    backgroundColor:
+                                      palette.surfaceSecondary,
+                                  },
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.txPreviewAccountText,
+                                    { color: palette.textSecondary },
+                                  ]}
+                                  numberOfLines={1}>
+                                  {t('settings.txLayoutPreviewAccount')}
+                                </Text>
+                              </View>
+                            )}
+
+                            {showPreviewNote && (
+                              <Text
+                                style={[
+                                  styles.txPreviewNote,
+                                  { color: palette.textSecondary },
+                                ]}
+                                numberOfLines={previewNoteLines}>
+                                {t('settings.txLayoutPreviewNote')}
+                              </Text>
+                            )}
+                          </View>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.txLayoutSection}>
+                <Text
+                  style={[
+                    styles.columnSelectorLabel,
+                    { color: palette.textSecondary },
+                  ]}>
+                  {t('settings.txNoteDisplayLabel')}
+                </Text>
+                <View
+                  style={[
+                    styles.themeSegment,
+                    { backgroundColor: palette.surfaceSecondary },
+                  ]}>
+                  {TX_NOTE_DISPLAY_OPTIONS.map((noteOpt) => {
+                    const active = txNoteDisplay === noteOpt;
+                    const label = (() => {
+                      if (noteOpt === TRANSACTION_NOTE_DISPLAY.singleLine) {
+                        return t('settings.txNoteSingleLine');
+                      }
+                      if (noteOpt === TRANSACTION_NOTE_DISPLAY.hidden) {
+                        return t('settings.txNoteHidden');
+                      }
+                      return t('settings.txNoteMultiline');
+                    })();
+                    return (
+                      <Pressable
+                        key={noteOpt}
+                        onPress={() => handleChangeTxNoteDisplay(noteOpt)}
+                        style={[
+                          styles.themeOptionBtn,
+                          active && { backgroundColor: palette.surface },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.themeOptionText,
+                            {
+                              color: active
+                                ? palette.primary
+                                : palette.textSecondary,
+                            },
+                          ]}>
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            </View>
+          )}
+        </View>
+
         {/* Accordion 1: Expense Categories */}
         <View
           style={[
@@ -1513,6 +1862,94 @@ const styles = StyleSheet.create({
   themeOptionText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  txLayoutBody: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    padding: 12,
+    gap: 14,
+  },
+  txLayoutSection: {
+    gap: 8,
+  },
+  txLayoutPresetList: {
+    gap: 10,
+  },
+  txPresetCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+    overflow: 'hidden',
+  },
+  txPresetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  txPresetTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  txPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    gap: 9,
+  },
+  txPreviewRowCentered: {
+    alignItems: 'center',
+  },
+  txPreviewBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  txPreviewBody: {
+    flex: 1,
+    gap: 3,
+  },
+  txPreviewTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  txPreviewTitleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  txPreviewCategory: {
+    fontSize: 12,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  txPreviewAccountPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 5,
+  },
+  txPreviewAccountPillStacked: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  txPreviewAccountText: {
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  txPreviewNote: {
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  txPreviewAmount: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   columnSelectorWrap: {
     paddingHorizontal: 12,

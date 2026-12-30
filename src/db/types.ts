@@ -52,6 +52,50 @@ export function getCategoryGridItemWidth(
   return '25%';
 }
 
+export const TRANSACTION_ROW_LAYOUT = {
+  inline: 'inline',
+  stacked: 'stacked',
+} as const;
+
+export type TransactionRowLayout =
+  (typeof TRANSACTION_ROW_LAYOUT)[keyof typeof TRANSACTION_ROW_LAYOUT];
+
+export const DEFAULT_TRANSACTION_ROW_LAYOUT: TransactionRowLayout =
+  TRANSACTION_ROW_LAYOUT.inline;
+
+export function parseTransactionRowLayout(
+  raw: string | null | undefined,
+): TransactionRowLayout {
+  if (raw === TRANSACTION_ROW_LAYOUT.stacked) {
+    return TRANSACTION_ROW_LAYOUT.stacked;
+  }
+  return TRANSACTION_ROW_LAYOUT.inline;
+}
+
+export const TRANSACTION_NOTE_DISPLAY = {
+  multiline: 'multiline',
+  singleLine: 'single_line',
+  hidden: 'hidden',
+} as const;
+
+export type TransactionNoteDisplay =
+  (typeof TRANSACTION_NOTE_DISPLAY)[keyof typeof TRANSACTION_NOTE_DISPLAY];
+
+export const DEFAULT_TRANSACTION_NOTE_DISPLAY: TransactionNoteDisplay =
+  TRANSACTION_NOTE_DISPLAY.multiline;
+
+export function parseTransactionNoteDisplay(
+  raw: string | null | undefined,
+): TransactionNoteDisplay {
+  if (raw === TRANSACTION_NOTE_DISPLAY.singleLine) {
+    return TRANSACTION_NOTE_DISPLAY.singleLine;
+  }
+  if (raw === TRANSACTION_NOTE_DISPLAY.hidden) {
+    return TRANSACTION_NOTE_DISPLAY.hidden;
+  }
+  return TRANSACTION_NOTE_DISPLAY.multiline;
+}
+
 export interface Account {
   id: number;
   name: string;
