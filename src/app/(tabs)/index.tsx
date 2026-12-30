@@ -217,14 +217,6 @@ const TransactionsScreen: FC = () => {
                   })
                 : t('transactions.backupReminderNeverTitle')}
             </Text>
-            <Text
-              style={[
-                styles.backupBannerDesc,
-                { color: palette.textSecondary },
-              ]}
-              numberOfLines={2}>
-              {t('transactions.backupReminderDesc')}
-            </Text>
           </View>
           <Pressable
             disabled={isExportingBackup}
@@ -402,15 +394,10 @@ const styles = StyleSheet.create({
   },
   backupBannerBody: {
     flex: 1,
-    gap: 2,
   },
   backupBannerTitle: {
     fontSize: 13,
     fontWeight: '700',
-  },
-  backupBannerDesc: {
-    fontSize: 11,
-    lineHeight: 15,
   },
   backupActionBtn: {
     paddingHorizontal: 10,

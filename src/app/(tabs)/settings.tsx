@@ -961,10 +961,7 @@ const SettingsScreen: FC = () => {
         date: backupStatus.formattedDate,
       });
     }
-    if (txCount > 0) {
-      return t('settings.backupNeverSub');
-    }
-    return t('settings.backupSub');
+    return null;
   })();
 
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
@@ -1478,34 +1475,25 @@ const SettingsScreen: FC = () => {
                 size={18}
                 color={isBackupOverdue ? palette.expense : palette.primary}
               />
-              {isBackupOverdue && (
-                <View
-                  style={[
-                    styles.backupAlertDot,
-                    {
-                      backgroundColor: palette.expense,
-                      borderColor: palette.surface,
-                    },
-                  ]}
-                />
-              )}
             </View>
             <View style={styles.headerBody}>
               <Text style={[styles.accordionTitle, { color: palette.text }]}>
                 {t('settings.backupTitle')}
               </Text>
-              <Text
-                style={[
-                  styles.accordionSub,
-                  {
-                    color: isBackupOverdue
-                      ? palette.expense
-                      : palette.textSecondary,
-                  },
-                ]}
-                numberOfLines={1}>
-                {backupSubLabel}
-              </Text>
+              {backupSubLabel !== null && (
+                <Text
+                  style={[
+                    styles.accordionSub,
+                    {
+                      color: isBackupOverdue
+                        ? palette.expense
+                        : palette.textSecondary,
+                    },
+                  ]}
+                  numberOfLines={1}>
+                  {backupSubLabel}
+                </Text>
+              )}
             </View>
             <Ionicons
               name={expanded === 'backup' ? 'chevron-up' : 'chevron-down'}
@@ -2123,15 +2111,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-  },
-  backupAlertDot: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    borderWidth: 2,
   },
   backupBody: {
     borderTopWidth: StyleSheet.hairlineWidth,
