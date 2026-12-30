@@ -186,17 +186,6 @@ const AccountsScreen: FC = () => {
               });
             }
           }}
-          onLongPress={() => {
-            if (!isSorting) {
-              router.push({
-                pathname: '/account-form',
-                params: {
-                  mode: 'edit',
-                  id: String(account.id),
-                },
-              });
-            }
-          }}
           style={({ pressed }) => [
             styles.accountRow,
             isFocused && {
