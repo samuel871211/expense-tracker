@@ -14,6 +14,7 @@ import {
   TRANSACTION_TYPE,
   type TransactionType,
 } from '@/db/types';
+import { t } from '@/i18n';
 import { isValidIsoDate } from '@/utils/format';
 
 const ACCOUNT_TYPES = new Set<string>(Object.values(ACCOUNT_TYPE));
@@ -38,17 +39,17 @@ export type BackupValidationResult =
 
 export function validateBackupJson(raw: unknown): BackupValidationResult {
   if (!isRecord(raw)) {
-    return { ok: false, error: 'JSON 根節點必須為物件' };
+    return { ok: false, error: t('backup.errRootObject') };
   }
   if (raw.schemaVersion !== 1) {
-    return { ok: false, error: '不支援的 schemaVersion（僅支援版本 1）' };
+    return { ok: false, error: t('backup.errSchemaVersion') };
   }
   if (
     !Array.isArray(raw.accounts) ||
     !Array.isArray(raw.categories) ||
     !Array.isArray(raw.transactions)
   ) {
-    return { ok: false, error: '缺少 accounts、categories 或 transactions 陣列' };
+    return { ok: false, error: t('backup.errMissingArrays') };
   }
 
   const accountIds = new Set<number>();
@@ -58,29 +59,52 @@ export function validateBackupJson(raw: unknown): BackupValidationResult {
   for (let i = 0; i < raw.accounts.length; i += 1) {
     const item = raw.accounts[i];
     if (!isRecord(item)) {
-      return { ok: false, error: `accounts[${i}] 格式錯誤` };
+      return {
+        ok: false,
+        error: t('backup.errInvalidFormat', { field: `accounts[${i}]` }),
+      };
     }
     if (!isPositiveInt(item.id) || accountIds.has(item.id)) {
-      return { ok: false, error: `accounts[${i}].id 必須為唯一正整數` };
+      return {
+        ok: false,
+        error: t('backup.errUniquePositiveInt', { field: `accounts[${i}].id` }),
+      };
     }
     if (typeof item.name !== 'string' || item.name.trim().length === 0) {
-      return { ok: false, error: `accounts[${i}].name 不可為空` };
+      return {
+        ok: false,
+        error: t('backup.errNonEmpty', { field: `accounts[${i}].name` }),
+      };
     }
     const name = item.name.trim();
     if (accountNames.has(name)) {
-      return { ok: false, error: `帳戶名稱重複：${name}` };
+      return { ok: false, error: t('backup.errDuplicateAccount', { name }) };
     }
     if (typeof item.type !== 'string' || !ACCOUNT_TYPES.has(item.type)) {
-      return { ok: false, error: `accounts[${i}].type 不合法` };
+      return {
+        ok: false,
+        error: t('backup.errInvalidValue', { field: `accounts[${i}].type` }),
+      };
     }
     if (!isFiniteInt(item.initialBalance)) {
-      return { ok: false, error: `accounts[${i}].initialBalance 必須為整數` };
+      return {
+        ok: false,
+        error: t('backup.errInteger', {
+          field: `accounts[${i}].initialBalance`,
+        }),
+      };
     }
     if (typeof item.isHidden !== 'boolean') {
-      return { ok: false, error: `accounts[${i}].isHidden 必須為布林值` };
+      return {
+        ok: false,
+        error: t('backup.errBoolean', { field: `accounts[${i}].isHidden` }),
+      };
     }
     if (!isFiniteInt(item.sortOrder)) {
-      return { ok: false, error: `accounts[${i}].sortOrder 必須為整數` };
+      return {
+        ok: false,
+        error: t('backup.errInteger', { field: `accounts[${i}].sortOrder` }),
+      };
     }
 
     accountIds.add(item.id);
@@ -102,27 +126,47 @@ export function validateBackupJson(raw: unknown): BackupValidationResult {
   for (let i = 0; i < raw.categories.length; i += 1) {
     const item = raw.categories[i];
     if (!isRecord(item)) {
-      return { ok: false, error: `categories[${i}] 格式錯誤` };
+      return {
+        ok: false,
+        error: t('backup.errInvalidFormat', { field: `categories[${i}]` }),
+      };
     }
     if (!isPositiveInt(item.id) || categoryMap.has(item.id)) {
-      return { ok: false, error: `categories[${i}].id 必須為唯一正整數` };
+      return {
+        ok: false,
+        error: t('backup.errUniquePositiveInt', {
+          field: `categories[${i}].id`,
+        }),
+      };
     }
     if (typeof item.name !== 'string' || item.name.trim().length === 0) {
-      return { ok: false, error: `categories[${i}].name 不可為空` };
+      return {
+        ok: false,
+        error: t('backup.errNonEmpty', { field: `categories[${i}].name` }),
+      };
     }
     const name = item.name.trim();
     if (typeof item.type !== 'string' || !CATEGORY_TYPES.has(item.type)) {
-      return { ok: false, error: `categories[${i}].type 不合法` };
+      return {
+        ok: false,
+        error: t('backup.errInvalidValue', { field: `categories[${i}].type` }),
+      };
     }
     const uniqueKey = `${item.type}:${name}`;
     if (categoryUniqueKeys.has(uniqueKey)) {
-      return { ok: false, error: `類別名稱重複：${name}` };
+      return { ok: false, error: t('backup.errDuplicateCategory', { name }) };
     }
     if (typeof item.isHidden !== 'boolean') {
-      return { ok: false, error: `categories[${i}].isHidden 必須為布林值` };
+      return {
+        ok: false,
+        error: t('backup.errBoolean', { field: `categories[${i}].isHidden` }),
+      };
     }
     if (!isFiniteInt(item.sortOrder)) {
-      return { ok: false, error: `categories[${i}].sortOrder 必須為整數` };
+      return {
+        ok: false,
+        error: t('backup.errInteger', { field: `categories[${i}].sortOrder` }),
+      };
     }
 
     const icon = normalizeIcon(typeof item.icon === 'string' ? item.icon : null);
@@ -149,25 +193,54 @@ export function validateBackupJson(raw: unknown): BackupValidationResult {
   for (let i = 0; i < raw.transactions.length; i += 1) {
     const item = raw.transactions[i];
     if (!isRecord(item)) {
-      return { ok: false, error: `transactions[${i}] 格式錯誤` };
+      return {
+        ok: false,
+        error: t('backup.errInvalidFormat', { field: `transactions[${i}]` }),
+      };
     }
     if (!isPositiveInt(item.id) || txIds.has(item.id)) {
-      return { ok: false, error: `transactions[${i}].id 必須為唯一正整數` };
+      return {
+        ok: false,
+        error: t('backup.errUniquePositiveInt', {
+          field: `transactions[${i}].id`,
+        }),
+      };
     }
     if (typeof item.date !== 'string' || !isValidIsoDate(item.date)) {
-      return { ok: false, error: `transactions[${i}].date 必須為 YYYY-MM-DD` };
+      return {
+        ok: false,
+        error: t('backup.errDateFormat', { field: `transactions[${i}].date` }),
+      };
     }
     if (typeof item.type !== 'string' || !TRANSACTION_TYPES.has(item.type)) {
-      return { ok: false, error: `transactions[${i}].type 不合法` };
+      return {
+        ok: false,
+        error: t('backup.errInvalidValue', {
+          field: `transactions[${i}].type`,
+        }),
+      };
     }
     if (!isPositiveInt(item.accountId) || !accountIds.has(item.accountId)) {
-      return { ok: false, error: `transactions[${i}].accountId 不存在` };
+      return {
+        ok: false,
+        error: t('backup.errAccountNotFound', {
+          field: `transactions[${i}].accountId`,
+        }),
+      };
     }
     if (!isPositiveInt(item.amount)) {
-      return { ok: false, error: `transactions[${i}].amount 必須為正整數` };
+      return {
+        ok: false,
+        error: t('backup.errPositiveInt', {
+          field: `transactions[${i}].amount`,
+        }),
+      };
     }
     if (typeof item.note !== 'string') {
-      return { ok: false, error: `transactions[${i}].note 必須為字串` };
+      return {
+        ok: false,
+        error: t('backup.errString', { field: `transactions[${i}].note` }),
+      };
     }
 
     const txType = item.type as TransactionType;
@@ -177,10 +250,20 @@ export function validateBackupJson(raw: unknown): BackupValidationResult {
         !accountIds.has(item.toAccountId) ||
         item.toAccountId === item.accountId
       ) {
-        return { ok: false, error: `transactions[${i}].toAccountId 不合法` };
+        return {
+          ok: false,
+          error: t('backup.errInvalidValue', {
+            field: `transactions[${i}].toAccountId`,
+          }),
+        };
       }
       if (item.categoryId !== null) {
-        return { ok: false, error: `transactions[${i}] 互轉的 categoryId 必須為 null` };
+        return {
+          ok: false,
+          error: t('backup.errTransferCategoryNull', {
+            field: `transactions[${i}]`,
+          }),
+        };
       }
       txIds.add(item.id);
       transactions.push({
@@ -195,16 +278,28 @@ export function validateBackupJson(raw: unknown): BackupValidationResult {
       });
     } else {
       if (item.toAccountId !== null) {
-        return { ok: false, error: `transactions[${i}] 收支的 toAccountId 必須為 null` };
+        return {
+          ok: false,
+          error: t('backup.errIncomeExpenseToAccountNull', {
+            field: `transactions[${i}]`,
+          }),
+        };
       }
       if (!isPositiveInt(item.categoryId)) {
-        return { ok: false, error: `transactions[${i}].categoryId 不可為空` };
+        return {
+          ok: false,
+          error: t('backup.errNonEmpty', {
+            field: `transactions[${i}].categoryId`,
+          }),
+        };
       }
       const catType = categoryMap.get(item.categoryId);
       if (!catType || catType !== txType) {
         return {
           ok: false,
-          error: `transactions[${i}].categoryId 不存在或類型不相符`,
+          error: t('backup.errCategoryMismatch', {
+            field: `transactions[${i}].categoryId`,
+          }),
         };
       }
       txIds.add(item.id);
@@ -369,7 +464,7 @@ async function runRestoreInExecutor(
 
   const fkViolations = await executor.getAllAsync('PRAGMA foreign_key_check');
   if (fkViolations.length > 0) {
-    throw new Error('外鍵完整性檢查失敗，已中止還原');
+    throw new Error(t('backup.errForeignKeyFailed'));
   }
 }
 

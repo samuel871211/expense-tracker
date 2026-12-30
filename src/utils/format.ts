@@ -51,13 +51,22 @@ export function isValidIsoDate(value: string): boolean {
 export function formatDateLabel(isoDate: string): string {
   const dt = parseIsoDate(isoDate);
   const weekday = t(WEEKDAY_KEYS[dt.getDay()]);
-  return `${dt.getFullYear()}/${padTwo(dt.getMonth() + 1)}/${padTwo(dt.getDate())} (週${weekday})`;
+  return t('common.dateFormat', {
+    year: dt.getFullYear(),
+    month: padTwo(dt.getMonth() + 1),
+    day: padTwo(dt.getDate()),
+    weekday,
+  });
 }
 
 export function formatShortDateLabel(isoDate: string): string {
   const dt = parseIsoDate(isoDate);
   const weekday = t(WEEKDAY_KEYS[dt.getDay()]);
-  return `${padTwo(dt.getMonth() + 1)}/${padTwo(dt.getDate())} (週${weekday})`;
+  return t('common.shortDateFormat', {
+    month: padTwo(dt.getMonth() + 1),
+    day: padTwo(dt.getDate()),
+    weekday,
+  });
 }
 
 export function getMonthRange(params: {

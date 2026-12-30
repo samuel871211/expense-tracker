@@ -1,9 +1,13 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { t } from '@/i18n';
+
 export const DB_NAME = 'expense-tracker.db';
 
 export const SETTING_KEY = {
   themePreference: 'themePreference',
+  languagePreference: 'languagePreference',
+  categoryColumns: 'categoryColumns',
   lastBackupAt: 'lastBackupAt',
 } as const;
 
@@ -75,7 +79,10 @@ export async function initDatabase(db: SQLiteDatabase): Promise<void> {
 
   if (currentVersion > SCHEMA_VERSION) {
     throw new Error(
-      `資料庫版本 (${currentVersion}) 高於目前應用程式支援版本 (${SCHEMA_VERSION})`,
+      t('db.errUnsupportedVersion', {
+        current: currentVersion,
+        supported: SCHEMA_VERSION,
+      }),
     );
   }
 

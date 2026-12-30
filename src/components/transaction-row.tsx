@@ -72,23 +72,36 @@ export const TransactionRow: FC<TransactionRowProps> = ({
       </View>
 
       <View style={styles.body}>
-        <View style={styles.titleRow}>
-          <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
-            {isTransfer ? `${item.account} → ${item.toAccount}` : item.category}
-          </Text>
-          {!isTransfer && (
-            <View style={[styles.accountPill, { backgroundColor: palette.surfaceSecondary }]}>
-              <Text style={[styles.accountPillText, { color: palette.textSecondary }]}>
-                {item.account}
-              </Text>
-            </View>
-          )}
-        </View>
+        <Text
+          style={[styles.title, { color: palette.text }]}
+          numberOfLines={isTransfer ? 2 : 1}>
+          {isTransfer ? `${item.account} → ${item.toAccount}` : item.category}
+        </Text>
 
-        {showDate && (
-          <Text style={[styles.dateText, { color: palette.textMuted }]}>
-            {item.dateLabel}
-          </Text>
+        {(!isTransfer || showDate) && (
+          <View style={styles.metaRow}>
+            {!isTransfer && (
+              <View
+                style={[
+                  styles.accountPill,
+                  { backgroundColor: palette.surfaceSecondary },
+                ]}>
+                <Text
+                  style={[
+                    styles.accountPillText,
+                    { color: palette.textSecondary },
+                  ]}
+                  numberOfLines={1}>
+                  {item.account}
+                </Text>
+              </View>
+            )}
+            {showDate && (
+              <Text style={[styles.dateText, { color: palette.textMuted }]}>
+                {item.dateLabel}
+              </Text>
+            )}
+          </View>
         )}
 
         {item.note !== '' && (
@@ -129,23 +142,25 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-    gap: 3,
+    minWidth: 0,
+    gap: 4,
   },
-  titleRow: {
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    minHeight: 22,
+    flexWrap: 'wrap',
+    gap: 6,
   },
   title: {
     fontSize: 15,
+    lineHeight: 21,
     fontWeight: '600',
-    flexShrink: 1,
   },
   accountPill: {
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
+    maxWidth: '100%',
   },
   accountPillText: {
     fontSize: 11,
@@ -162,6 +177,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
     marginTop: 2,
   },
 });

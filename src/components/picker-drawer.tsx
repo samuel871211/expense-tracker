@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useCategoryGrid } from '@/constants/category-grid';
 import { getAccountTypeVisual } from '@/constants/icons';
 import { useIsDark, usePalette } from '@/constants/palette';
 import { ACCOUNT_TYPE, type Account, type AccountType, type Category } from '@/db/types';
@@ -205,6 +206,8 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
 }) => {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
+  const { columns: gridColumns } = useCategoryGrid();
+  const gridItemWidth = `${100 / gridColumns}%` as const;
   const closeWithDelay = useDelayedClose(onClose);
 
   return (
@@ -244,7 +247,9 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
               {categories.map((cat) => {
                 const active = cat.id === selectedId;
                 return (
-                  <View key={cat.id} style={styles.fourColItem}>
+                  <View
+                    key={cat.id}
+                    style={[styles.gridItem, { width: gridItemWidth }]}>
                     <Pressable
                       onPress={() => {
                         onSelect(cat.id);
@@ -285,8 +290,10 @@ export const CategoryPickerDrawer: FC<CategoryPickerDrawerProps> = ({
                           styles.cellLabel,
                           { color: active ? cat.color : palette.text },
                         ]}
-                        maxFontSizeMultiplier={1.15}
-                        numberOfLines={1}>
+                        maxFontSizeMultiplier={1.1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
+                        numberOfLines={2}>
                         {cat.name}
                       </Text>
                     </Pressable>
@@ -368,8 +375,7 @@ const styles = StyleSheet.create({
     width: '33.3333%',
     padding: 4,
   },
-  fourColItem: {
-    width: '25%',
+  gridItem: {
     padding: 4,
   },
   accountCell: {
@@ -400,13 +406,14 @@ const styles = StyleSheet.create({
   },
   gridCell: {
     width: '100%',
-    height: 76,
+    height: 86,
     paddingHorizontal: 4,
+    paddingVertical: 6,
     borderRadius: 14,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     overflow: 'hidden',
   },
   catIconWrap: {
@@ -418,7 +425,8 @@ const styles = StyleSheet.create({
   },
   cellLabel: {
     width: '100%',
-    fontSize: 12,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '600',
     textAlign: 'center',
   },

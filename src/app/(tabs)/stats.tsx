@@ -22,7 +22,7 @@ import {
   type CategoryStat,
   type CategoryType,
 } from '@/db/types';
-import { t } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 import { formatCurrency, padTwo } from '@/utils/format';
 
 const MINOR_SLICE_THRESHOLD_PERCENT = 5;
@@ -36,7 +36,10 @@ const MONTH_STEP = {
 
 type MonthStep = (typeof MONTH_STEP)[keyof typeof MONTH_STEP];
 
-function buildDonutSlices(stats: readonly CategoryStat[]): DonutSlice[] {
+function buildDonutSlices(
+  stats: readonly CategoryStat[],
+  minorLabel: string,
+): DonutSlice[] {
   const major = stats.filter((s) => s.percent >= MINOR_SLICE_THRESHOLD_PERCENT);
   const minor = stats.filter((s) => s.percent < MINOR_SLICE_THRESHOLD_PERCENT);
 
@@ -51,7 +54,7 @@ function buildDonutSlices(stats: readonly CategoryStat[]): DonutSlice[] {
   if (minor.length >= 2) {
     slices.push({
       id: MINOR_SLICE_ID,
-      label: t('stats.minorOthers'),
+      label: minorLabel,
       value: minor.reduce((sum, s) => sum + s.amount, 0),
       color: MINOR_SLICE_COLOR,
       percent: minor.reduce((sum, s) => sum + s.percent, 0),
@@ -73,6 +76,7 @@ const StatsScreen: FC = () => {
   const db = useSQLiteContext();
   const { version } = useDataSync();
   const palette = usePalette();
+  const { t } = useLanguage();
   const [year, setYear] = useState(() => new Date().getFullYear());
   const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [mode, setMode] = useState<CategoryType>(CATEGORY_TYPE.expense);
@@ -109,7 +113,7 @@ const StatsScreen: FC = () => {
   }
 
   const { total, stats } = statsData;
-  const slices = buildDonutSlices(stats);
+  const slices = buildDonutSlices(stats, t('stats.minorOthers'));
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.headerBg }]} edges={['top']}>
@@ -232,14 +236,16 @@ const StatsScreen: FC = () => {
                     <Ionicons name={stat.icon} size={17} color={stat.color} />
                   </View>
                   <View style={styles.catBody}>
-                    <View style={styles.catTopLine}>
-                      <Text style={[styles.catName, { color: palette.text }]}>
-                        {stat.category}
-                      </Text>
-                      <Text style={[styles.catCount, { color: palette.textMuted }]}>
-                        {t('common.countSuffix', { count: stat.count })}
-                      </Text>
-                    </View>
+                    <Text
+                      style={[styles.catName, { color: palette.text }]}
+                      numberOfLines={1}>
+                      {stat.category}
+                    </Text>
+                    <Text
+                      style={[styles.catCount, { color: palette.textMuted }]}
+                      numberOfLines={1}>
+                      {t('common.countSuffix', { count: stat.count })}
+                    </Text>
                     <View style={[styles.progressTrack, { backgroundColor: palette.surfaceSecondary }]}>
                       <View
                         style={[
@@ -366,12 +372,8 @@ const styles = StyleSheet.create({
   },
   catBody: {
     flex: 1,
-    gap: 6,
-  },
-  catTopLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    minWidth: 0,
+    gap: 4,
   },
   catName: {
     fontSize: 15,
@@ -391,6 +393,7 @@ const styles = StyleSheet.create({
   },
   catRight: {
     alignItems: 'flex-end',
+    flexShrink: 0,
     marginRight: 2,
   },
   catAmount: {

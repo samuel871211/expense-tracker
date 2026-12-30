@@ -5,11 +5,12 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useIsDark, usePalette } from '@/constants/palette';
-import { t } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 
 const TabsLayout: FC = () => {
   const palette = usePalette();
   const isDark = useIsDark();
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom + 8;
 

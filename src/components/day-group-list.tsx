@@ -19,7 +19,7 @@ import {
 import { TransactionRow } from '@/components/transaction-row';
 import { usePalette } from '@/constants/palette';
 import type { DayGroup, TransactionItem } from '@/db/types';
-import { t } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 import { formatCurrency } from '@/utils/format';
 
 const ROW_KIND = {
@@ -99,6 +99,7 @@ export const DayGroupList: FC<DayGroupListProps> = ({
   keyboardShouldPersistTaps = 'handled',
 }) => {
   const palette = usePalette();
+  const { t } = useLanguage();
   const internalRef = useRef<FlatList<DayListRow>>(null);
   const activeRef = listRef ?? internalRef;
   const lastHandledKeyRef = useRef<string | null>(null);

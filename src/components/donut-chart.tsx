@@ -3,7 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { usePalette } from '@/constants/palette';
-import { t } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 import { formatCurrency } from '@/utils/format';
 
 export interface DonutSlice {
@@ -77,6 +77,7 @@ export const DonutChart: FC<DonutChartProps> = ({
   strokeWidth = 30,
 }) => {
   const palette = usePalette();
+  const { t } = useLanguage();
   const center = size / 2;
   const baseOuterR = size / 2 - OUTER_PADDING - HIGHLIGHT_EXPAND;
   const baseInnerR = baseOuterR - strokeWidth;

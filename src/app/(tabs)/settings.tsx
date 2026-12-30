@@ -20,6 +20,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useSnackbar } from '@/components/snackbar-provider';
+import {
+  CATEGORY_GRID_OPTIONS,
+  type CategoryGridColumns,
+  useCategoryGrid,
+} from '@/constants/category-grid';
 import { CATEGORY_ICON_OPTIONS, IoniconName } from '@/constants/icons';
 import {
   THEME_PREFERENCE,
@@ -42,12 +47,10 @@ import {
 } from '@/db/repository';
 import { SETTING_KEY } from '@/db/schema';
 import { CATEGORY_TYPE, type Category, type CategoryType } from '@/db/types';
-import { t } from '@/i18n';
+import { LANGUAGE_PREFERENCE, type LanguagePreference } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 import { getBackupStatus, shareBackupJson } from '@/utils/backup-helper';
 import { noop } from '@/utils/noop';
-
-const GRID_COLUMNS = 4;
-const GRID_ITEM_WIDTH = `${100 / GRID_COLUMNS}%` as const;
 
 const SORT_DIRECTION = {
   up: -1,
@@ -58,12 +61,51 @@ type SortDirection = (typeof SORT_DIRECTION)[keyof typeof SORT_DIRECTION];
 
 const ACCORDION_KEY = {
   theme: 'theme',
+  language: 'language',
+  categoryGrid: 'categoryGrid',
   expense: 'expense',
   income: 'income',
   backup: 'backup',
 } as const;
 
 type AccordionKey = (typeof ACCORDION_KEY)[keyof typeof ACCORDION_KEY];
+
+const PREVIEW_ROWS = [0, 1] as const;
+
+interface CategoryGridPreviewProps {
+  columns: CategoryGridColumns;
+  active: boolean;
+  activeColor: string;
+  inactiveColor: string;
+}
+
+const CategoryGridPreview: FC<CategoryGridPreviewProps> = ({
+  columns,
+  active,
+  activeColor,
+  inactiveColor,
+}) => {
+  const tileColor = active ? activeColor : inactiveColor;
+  const colIndices = Array.from({ length: columns }, (_, i) => i);
+
+  return (
+    <View style={styles.gridPreviewBox}>
+      {PREVIEW_ROWS.map((rowIdx) => (
+        <View key={rowIdx} style={styles.gridPreviewRow}>
+          {colIndices.map((colIdx) => (
+            <View
+              key={colIdx}
+              style={[
+                styles.gridPreviewTile,
+                { backgroundColor: tileColor },
+              ]}
+            />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+};
 
 const SettingsScreen: FC = () => {
   const db = useSQLiteContext();
@@ -72,6 +114,14 @@ const SettingsScreen: FC = () => {
   const palette = usePalette();
   const isDark = useIsDark();
   const { preference, setPreference } = useThemeMode();
+  const { columns: gridColumns, setColumns: setGridColumns } =
+    useCategoryGrid();
+  const gridItemWidth = `${100 / gridColumns}%` as const;
+  const {
+    preference: languagePreference,
+    setPreference: setLanguagePreference,
+    t,
+  } = useLanguage();
   const [expanded, setExpanded] = useState<AccordionKey | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [showHiddenExpense, setShowHiddenExpense] = useState(false);
@@ -355,7 +405,10 @@ const SettingsScreen: FC = () => {
         parsed = JSON.parse(rawText);
       } catch {
         setImportLoadingText(null);
-        Alert.alert(t('settings.importInvalidTitle'), '檔案不是有效的 JSON 格式');
+        Alert.alert(
+          t('settings.importInvalidTitle'),
+          t('settings.importInvalidJson'),
+        );
         return;
       }
 
@@ -451,8 +504,8 @@ const SettingsScreen: FC = () => {
         {isSortingThisType ? (
           <View style={styles.sortListWrap}>
             {visibleList.map((cat, idx) => {
-              const isRowStart = idx % GRID_COLUMNS === 0;
-              const rowNumber = Math.floor(idx / GRID_COLUMNS) + 1;
+              const isRowStart = idx % gridColumns === 0;
+              const rowNumber = Math.floor(idx / gridColumns) + 1;
               const isFirst = idx === 0;
               const isLast = idx === visibleList.length - 1;
               const isFocused = activeSortId === cat.id;
@@ -617,7 +670,9 @@ const SettingsScreen: FC = () => {
         ) : (
           <View style={styles.fourColGrid}>
             {visibleList.map((cat) => (
-              <View key={cat.id} style={styles.fourColItem}>
+              <View
+                key={cat.id}
+                style={[styles.gridItem, { width: gridItemWidth }]}>
                 <Pressable
                   onPress={() => openEditCategory(cat)}
                   android_ripple={{
@@ -643,8 +698,10 @@ const SettingsScreen: FC = () => {
                   </View>
                   <Text
                     style={[styles.catGridLabel, { color: palette.text }]}
-                    maxFontSizeMultiplier={1.15}
-                    numberOfLines={1}>
+                    maxFontSizeMultiplier={1.1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                    numberOfLines={2}>
                     {cat.name}
                   </Text>
                 </Pressable>
@@ -752,6 +809,16 @@ const SettingsScreen: FC = () => {
     if (preference === THEME_PREFERENCE.system) return t('settings.themeSystem');
     if (preference === THEME_PREFERENCE.light) return t('settings.themeLight');
     return t('settings.themeDark');
+  })();
+
+  const languageSubLabel = (() => {
+    if (languagePreference === LANGUAGE_PREFERENCE.system) {
+      return t('settings.languageSystem');
+    }
+    if (languagePreference === LANGUAGE_PREFERENCE.zhTW) {
+      return t('settings.languageZhTW');
+    }
+    return t('settings.languageEn');
   })();
 
   const backupStatus = getBackupStatus(lastBackupAt);
@@ -878,7 +945,195 @@ const SettingsScreen: FC = () => {
           )}
         </View>
 
-        {/* Accordion 1: Expense Categories */}
+        {/* Accordion 1: Language */}
+        <View
+          style={[
+            styles.accordionCard,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}>
+          <Pressable
+            onPress={() => toggleAccordion('language')}
+            android_ripple={{
+              color: rippleColor,
+              borderless: false,
+              foreground: true,
+            }}
+            style={styles.accordionHeader}>
+            <View
+              style={[
+                styles.headerIcon,
+                { backgroundColor: palette.primarySoft },
+              ]}>
+              <Ionicons
+                name="language-outline"
+                size={18}
+                color={palette.primary}
+              />
+            </View>
+            <View style={styles.headerBody}>
+              <Text style={[styles.accordionTitle, { color: palette.text }]}>
+                {t('settings.languageTitle')}
+              </Text>
+              <Text
+                style={[styles.accordionSub, { color: palette.textSecondary }]}
+                numberOfLines={1}>
+                {languageSubLabel}
+              </Text>
+            </View>
+            <Ionicons
+              name={expanded === 'language' ? 'chevron-up' : 'chevron-down'}
+              size={20}
+              color={palette.textMuted}
+            />
+          </Pressable>
+
+          {expanded === 'language' && (
+            <View
+              style={[
+                styles.themeBody,
+                { borderTopColor: palette.border },
+              ]}>
+              <View
+                style={[
+                  styles.themeSegment,
+                  { backgroundColor: palette.surfaceSecondary },
+                ]}>
+                {(
+                  [
+                    {
+                      key: LANGUAGE_PREFERENCE.system,
+                      label: t('settings.languageSystem'),
+                    },
+                    {
+                      key: LANGUAGE_PREFERENCE.zhTW,
+                      label: t('settings.languageZhTW'),
+                    },
+                    {
+                      key: LANGUAGE_PREFERENCE.en,
+                      label: t('settings.languageEn'),
+                    },
+                  ] as { key: LanguagePreference; label: string }[]
+                ).map((opt) => {
+                  const active = languagePreference === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => setLanguagePreference(opt.key)}
+                      style={[
+                        styles.themeOptionBtn,
+                        active && { backgroundColor: palette.surface },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.themeOptionText,
+                          {
+                            color: active
+                              ? palette.primary
+                              : palette.textSecondary,
+                          },
+                        ]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+        </View>
+
+        {/* Accordion 2: Category Grid Columns */}
+        <View
+          style={[
+            styles.accordionCard,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}>
+          <Pressable
+            onPress={() => toggleAccordion('categoryGrid')}
+            android_ripple={{
+              color: rippleColor,
+              borderless: false,
+              foreground: true,
+            }}
+            style={styles.accordionHeader}>
+            <View
+              style={[
+                styles.headerIcon,
+                { backgroundColor: palette.primarySoft },
+              ]}>
+              <Ionicons
+                name="grid-outline"
+                size={18}
+                color={palette.primary}
+              />
+            </View>
+            <View style={styles.headerBody}>
+              <Text style={[styles.accordionTitle, { color: palette.text }]}>
+                {t('settings.categoryGridTitle')}
+              </Text>
+              <Text
+                style={[styles.accordionSub, { color: palette.textSecondary }]}
+                numberOfLines={1}>
+                {t('settings.categoryGridSub', { count: gridColumns })}
+              </Text>
+            </View>
+            <Ionicons
+              name={expanded === 'categoryGrid' ? 'chevron-up' : 'chevron-down'}
+              size={20}
+              color={palette.textMuted}
+            />
+          </Pressable>
+
+          {expanded === 'categoryGrid' && (
+            <View
+              style={[
+                styles.themeBody,
+                { borderTopColor: palette.border },
+              ]}>
+              <View
+                style={[
+                  styles.themeSegment,
+                  { backgroundColor: palette.surfaceSecondary },
+                ]}>
+                {CATEGORY_GRID_OPTIONS.map((cols) => {
+                  const active = gridColumns === cols;
+                  return (
+                    <Pressable
+                      key={cols}
+                      onPress={() => setGridColumns(cols)}
+                      style={[
+                        styles.gridOptionBtn,
+                        active && {
+                          backgroundColor: palette.surface,
+                          borderColor: palette.primary,
+                        },
+                      ]}>
+                      <CategoryGridPreview
+                        columns={cols}
+                        active={active}
+                        activeColor={palette.primary}
+                        inactiveColor={palette.textMuted + '55'}
+                      />
+                      <Text
+                        style={[
+                          styles.themeOptionText,
+                          {
+                            color: active
+                              ? palette.primary
+                              : palette.textSecondary,
+                          },
+                        ]}>
+                        {t('settings.categoryGridOption', { count: cols })}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+        </View>
+
+        {/* Accordion 3: Expense Categories */}
         <View
           style={[
             styles.accordionCard,
@@ -1216,7 +1471,9 @@ const SettingsScreen: FC = () => {
                 {CATEGORY_ICON_OPTIONS.map((opt) => {
                   const active = selectedIcon === opt.name;
                   return (
-                    <View key={opt.name} style={styles.fourColItem}>
+                    <View
+                      key={opt.name}
+                      style={[styles.gridItem, { width: gridItemWidth }]}>
                       <Pressable
                         onPress={() => setSelectedIcon(opt.name)}
                         style={[
@@ -1242,8 +1499,10 @@ const SettingsScreen: FC = () => {
                                 : palette.textSecondary,
                             },
                           ]}
-                          maxFontSizeMultiplier={1.1}
-                          numberOfLines={1}>
+                          maxFontSizeMultiplier={1.05}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                          numberOfLines={2}>
                           {t(opt.labelKey)}
                         </Text>
                       </Pressable>
@@ -1333,7 +1592,9 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 22,
+    lineHeight: 28,
     fontWeight: '800',
+    includeFontPadding: false,
   },
   scrollContent: {
     paddingHorizontal: 16,
@@ -1348,6 +1609,7 @@ const styles = StyleSheet.create({
   accordionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 68,
     paddingVertical: 14,
     paddingHorizontal: 14,
     gap: 12,
@@ -1365,10 +1627,14 @@ const styles = StyleSheet.create({
   },
   accordionTitle: {
     fontSize: 16,
+    lineHeight: 22,
     fontWeight: '700',
+    includeFontPadding: false,
   },
   accordionSub: {
     fontSize: 12,
+    lineHeight: 16,
+    includeFontPadding: false,
   },
   accordionBody: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1387,32 +1653,61 @@ const styles = StyleSheet.create({
   },
   themeOptionBtn: {
     flex: 1,
+    minHeight: 34,
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   themeOptionText: {
     fontSize: 13,
+    lineHeight: 18,
     fontWeight: '700',
+    includeFontPadding: false,
+  },
+  gridOptionBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  gridPreviewBox: {
+    width: 60,
+    height: 30,
+    gap: 4,
+  },
+  gridPreviewRow: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 4,
+  },
+  gridPreviewTile: {
+    flex: 1,
+    borderRadius: 3,
   },
   fourColGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     paddingHorizontal: 8,
   },
-  fourColItem: {
-    width: GRID_ITEM_WIDTH,
+  gridItem: {
     padding: 4,
   },
   catGridCell: {
     width: '100%',
-    height: 76,
+    height: 86,
     paddingHorizontal: 4,
+    paddingVertical: 6,
     borderRadius: 14,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     overflow: 'hidden',
   },
   catIconWrap: {
@@ -1423,7 +1718,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   catGridLabel: {
-    fontSize: 12,
+    width: '100%',
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -1447,6 +1744,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 40,
     gap: 4,
     paddingVertical: 10,
     paddingHorizontal: 12,
@@ -1623,16 +1921,21 @@ const styles = StyleSheet.create({
   },
   iconCell: {
     width: '100%',
-    paddingVertical: 10,
+    height: 76,
+    paddingVertical: 8,
     paddingHorizontal: 4,
     borderRadius: 12,
     borderWidth: 1.5,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 4,
   },
   iconCellLabel: {
+    width: '100%',
     fontSize: 11,
+    lineHeight: 13,
     fontWeight: '600',
+    textAlign: 'center',
   },
   modalSaveBtn: {
     borderRadius: 12,

@@ -4,17 +4,19 @@ import type { FC } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SnackbarProvider } from '@/components/snackbar-provider';
+import { CategoryGridProvider } from '@/constants/category-grid';
 import {
   ThemeModeProvider,
   useIsDark,
   usePalette,
 } from '@/constants/palette';
 import { AppDatabaseProvider } from '@/db/provider';
-import { t } from '@/i18n';
+import { LanguageProvider, useLanguage } from '@/i18n/provider';
 
   const AppShell: FC = () => {
     const isDark = useIsDark();
     const palette = usePalette();
+    const { t } = useLanguage();
 
     return (
       <ThemeProvider value={isDark ? DarkTheme : DefaultTheme}>
@@ -58,9 +60,13 @@ const RootLayout: FC = () => {
   return (
     <SafeAreaProvider>
       <AppDatabaseProvider>
-        <ThemeModeProvider>
-          <AppShell />
-        </ThemeModeProvider>
+        <LanguageProvider>
+          <CategoryGridProvider>
+            <ThemeModeProvider>
+              <AppShell />
+            </ThemeModeProvider>
+          </CategoryGridProvider>
+        </LanguageProvider>
       </AppDatabaseProvider>
     </SafeAreaProvider>
   );

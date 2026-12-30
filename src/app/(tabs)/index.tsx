@@ -29,7 +29,7 @@ import {
 } from '@/db/repository';
 import { SETTING_KEY } from '@/db/schema';
 import type { DayGroup } from '@/db/types';
-import { t } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 import { getBackupStatus, shareBackupJson } from '@/utils/backup-helper';
 
 const MONTH_STEP = {
@@ -43,6 +43,7 @@ const TransactionsScreen: FC = () => {
   const db = useSQLiteContext();
   const { version, notifyChange } = useDataSync();
   const palette = usePalette();
+  const { t } = useLanguage();
   const params = useLocalSearchParams<{
     jumpYear?: string;
     jumpMonth?: string;

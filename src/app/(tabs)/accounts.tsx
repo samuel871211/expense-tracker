@@ -17,7 +17,7 @@ import { useIsDark, usePalette } from '@/constants/palette';
 import { useDataSync } from '@/db/provider';
 import { getAccountsWithBalances, reorderAccounts } from '@/db/repository';
 import { ACCOUNT_TYPE, type Account, type AccountType } from '@/db/types';
-import { t } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 import { formatCurrency } from '@/utils/format';
 
 const SORT_DIRECTION = {
@@ -32,6 +32,7 @@ const AccountsScreen: FC = () => {
   const { version, notifyChange } = useDataSync();
   const palette = usePalette();
   const isDark = useIsDark();
+  const { t } = useLanguage();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [showHidden, setShowHidden] = useState(false);
   const [isSorting, setIsSorting] = useState(false);

@@ -2,7 +2,7 @@ import { type FC } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { usePalette } from '@/constants/palette';
-import { t } from '@/i18n';
+import { useLanguage } from '@/i18n/provider';
 import { formatCurrency } from '@/utils/format';
 
 export interface MonthlySummaryCardProps {
@@ -17,6 +17,7 @@ export const MonthlySummaryCard: FC<MonthlySummaryCardProps> = ({
   isSearchSummary = false,
 }) => {
   const palette = usePalette();
+  const { t } = useLanguage();
   const balanceTotal = incomeTotal - expenseTotal;
 
   const incomeLabel = isSearchSummary
