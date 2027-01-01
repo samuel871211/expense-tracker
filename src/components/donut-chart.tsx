@@ -96,30 +96,42 @@ export const DonutChart: FC<DonutChartProps> = ({
 
   const gap = nonZeroSlices.length > 1 ? SLICE_GAP_DEG : 0;
 
-  let currentAngle = 0;
-  const computedSlices = nonZeroSlices.map((slice) => {
-    const sweepDeg = total > 0 ? (slice.value / total) * 360 : 0;
-    const startDeg = currentAngle + gap / 2;
-    const endDeg = startDeg + Math.max(sweepDeg - gap, 0.5);
-    currentAngle += sweepDeg;
+  const computedSlices = nonZeroSlices.reduce<{
+    angle: number;
+    items: {
+      slice: DonutSlice;
+      d: string;
+      isSelected: boolean;
+      isDimmed: boolean;
+    }[];
+  }>(
+    (acc, slice) => {
+      const sweepDeg = total > 0 ? (slice.value / total) * 360 : 0;
+      const startDeg = acc.angle + gap / 2;
+      const endDeg = startDeg + Math.max(sweepDeg - gap, 0.5);
 
-    const isSelected = selectedId === slice.id;
-    const isDimmed = selectedId !== null && !isSelected;
+      const isSelected = selectedId === slice.id;
+      const isDimmed = selectedId !== null && !isSelected;
 
-    const outerR = isSelected ? baseOuterR + HIGHLIGHT_EXPAND : baseOuterR;
-    const innerR = isSelected ? baseInnerR - 1 : baseInnerR;
+      const outerR = isSelected ? baseOuterR + HIGHLIGHT_EXPAND : baseOuterR;
+      const innerR = isSelected ? baseInnerR - 1 : baseInnerR;
 
-    const d = createDonutArcPath({
-      cx: center,
-      cy: center,
-      outerR,
-      innerR,
-      startDeg,
-      endDeg,
-    });
+      const d = createDonutArcPath({
+        cx: center,
+        cy: center,
+        outerR,
+        innerR,
+        startDeg,
+        endDeg,
+      });
 
-    return { slice, d, isSelected, isDimmed };
-  });
+      return {
+        angle: acc.angle + sweepDeg,
+        items: acc.items.concat({ slice, d, isSelected, isDimmed }),
+      };
+    },
+    { angle: 0, items: [] },
+  ).items;
 
   return (
     <View style={styles.wrapper}>

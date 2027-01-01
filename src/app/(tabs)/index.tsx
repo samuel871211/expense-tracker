@@ -71,7 +71,6 @@ const TransactionsScreen: FC = () => {
   });
 
   const listRef = useRef<FlatList<DayListRow>>(null);
-  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 與外部 SQLite 同步：月份、搜尋關鍵字或資料異動時非同步查詢當月交易
   useEffect(() => {
@@ -114,15 +113,11 @@ const TransactionsScreen: FC = () => {
     };
   }, [db, version]);
 
-  // 元件卸載時清除高亮 timer，避免 memory leak 或更新已卸載狀態
-  useEffect(() => {
-    return () => {
-      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-    };
-  }, []);
-
-  // 監聽路由跳轉參數（Snackbar「查看」），切換月份並設定捲動定位目標與高亮狀態
-  useEffect(() => {
+  // 監聽路由跳轉參數（Snackbar「查看」），在 render 階段同步月份與定位目標
+  const jumpKey = `${params.jumpYear ?? ''}|${params.jumpMonth ?? ''}|${params.highlightId ?? ''}|${params.jumpTs ?? ''}`;
+  const [prevJumpKey, setPrevJumpKey] = useState('');
+  if (jumpKey !== prevJumpKey) {
+    setPrevJumpKey(jumpKey);
     if (params.jumpYear && params.jumpMonth) {
       const y = Number(params.jumpYear);
       const m = Number(params.jumpMonth);
@@ -138,12 +133,18 @@ const TransactionsScreen: FC = () => {
       setKeyword('');
       setHighlightedId(targetId);
       setScrollTarget({ id: targetId, key: requestKey });
-      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-      highlightTimerRef.current = setTimeout(() => {
-        setHighlightedId((curr) => (curr === targetId ? null : curr));
-      }, 3200);
     }
-  }, [params.jumpYear, params.jumpMonth, params.highlightId, params.jumpTs]);
+  }
+
+  // 設定高亮自動清除 timer，並在目標變更或元件卸載時清除
+  useEffect(() => {
+    if (!highlightedId) return;
+    const targetId = highlightedId;
+    const timer = setTimeout(() => {
+      setHighlightedId((curr) => (curr === targetId ? null : curr));
+    }, 3200);
+    return () => clearTimeout(timer);
+  }, [highlightedId, params.jumpTs]);
 
   function shiftMonth(delta: MonthStep) {
     setHighlightedId(null);

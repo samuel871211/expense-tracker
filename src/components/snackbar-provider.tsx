@@ -44,8 +44,8 @@ export const SnackbarProvider: FC<{ children: ReactNode }> = ({
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const [current, setCurrent] = useState<SnackbarOptions | null>(null);
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(16)).current;
+  const [opacity] = useState(() => new Animated.Value(0));
+  const [translateY] = useState(() => new Animated.Value(16));
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function hide() {

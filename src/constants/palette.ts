@@ -6,7 +6,6 @@ import {
   type ReactNode,
   useContext,
   useEffect,
-  useRef,
   useState,
 } from 'react';
 import { useColorScheme } from 'react-native';
@@ -105,23 +104,21 @@ export const ThemeModeProvider: FC<{ children: ReactNode }> = ({
 }) => {
   const db = useSQLiteContext();
   const systemScheme = useColorScheme();
-  const [preference, setPreferenceState] = useState<ThemePreference>(
+  const [savedPreference, setSavedPreference] = useState<ThemePreference>(
     THEME_PREFERENCE.system,
   );
-  const userChangedRef = useRef(false);
+  const [userPreference, setUserPreference] = useState<ThemePreference | null>(
+    null,
+  );
+  const preference = userPreference ?? savedPreference;
 
   // 啟動時從外部 SQLite settings 表非同步讀取持久化的外觀主題偏好
   useEffect(() => {
     let active = true;
     getSetting(db, SETTING_KEY.themePreference)
       .then((saved) => {
-        if (
-          active &&
-          !userChangedRef.current &&
-          saved &&
-          THEME_PREFERENCES.has(saved)
-        ) {
-          setPreferenceState(saved as ThemePreference);
+        if (active && saved && THEME_PREFERENCES.has(saved)) {
+          setSavedPreference(saved as ThemePreference);
         }
       })
       .catch((error) => {
@@ -133,8 +130,7 @@ export const ThemeModeProvider: FC<{ children: ReactNode }> = ({
   }, [db]);
 
   function setPreference(pref: ThemePreference) {
-    userChangedRef.current = true;
-    setPreferenceState(pref);
+    setUserPreference(pref);
     setSetting({
       db,
       key: SETTING_KEY.themePreference,

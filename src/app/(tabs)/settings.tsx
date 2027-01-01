@@ -104,6 +104,424 @@ const ACCORDION_KEY = {
 
 type AccordionKey = (typeof ACCORDION_KEY)[keyof typeof ACCORDION_KEY];
 
+interface CategoryGridSectionProps {
+  type: CategoryType;
+  list: readonly Category[];
+  columns: CategoryGridColumns;
+  showHidden: boolean;
+  isSorting: boolean;
+  activeSortId: number | null;
+  rippleColor: string;
+  onToggleShowHidden: () => void;
+  onChangeColumns: (type: CategoryType, col: CategoryGridColumns) => void;
+  onSelectSortItem: (id: number) => void;
+  onMoveCategory: (params: {
+    type: CategoryType;
+    id: number;
+    direction: SortDirection;
+    showHidden: boolean;
+  }) => void;
+  onEditCategory: (cat: Category) => void;
+  onFinishSorting: () => void;
+  onAddCategory: (type: CategoryType) => void;
+  onStartSorting: (type: CategoryType) => void;
+}
+
+const CategoryGridSection: FC<CategoryGridSectionProps> = ({
+  type,
+  list,
+  columns,
+  showHidden,
+  isSorting,
+  activeSortId,
+  rippleColor,
+  onToggleShowHidden,
+  onChangeColumns,
+  onSelectSortItem,
+  onMoveCategory,
+  onEditCategory,
+  onFinishSorting,
+  onAddCategory,
+  onStartSorting,
+}) => {
+  const palette = usePalette();
+  const isDark = useIsDark();
+  const itemWidth = getCategoryGridItemWidth(columns);
+  const hiddenCount = list.filter((c) => c.isHidden).length;
+  const visibleList = list.filter((c) => showHidden || !c.isHidden);
+  const btnRipple = isDark
+    ? 'rgba(255, 255, 255, 0.22)'
+    : palette.primary + '33';
+
+  return (
+    <View style={[styles.accordionBody, { borderTopColor: palette.border }]}>
+      <View style={styles.columnSelectorWrap}>
+        <Text
+          style={[
+            styles.columnSelectorLabel,
+            { color: palette.textSecondary },
+          ]}>
+          {t('settings.categoryColumnsLabel')}
+        </Text>
+        <View style={styles.columnOptionRow}>
+          {CATEGORY_COLUMN_OPTIONS.map((col) => {
+            const active = columns === col;
+            return (
+              <Pressable
+                key={col}
+                onPress={() => onChangeColumns(type, col)}
+                android_ripple={{
+                  color: btnRipple,
+                  borderless: false,
+                  foreground: true,
+                }}
+                style={({ pressed }) => [
+                  styles.columnOptionCard,
+                  {
+                    backgroundColor: active
+                      ? palette.primarySoft
+                      : palette.background,
+                    borderColor: active ? palette.primary : palette.border,
+                    transform: [{ scale: pressed ? 0.96 : 1 }],
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.columnOptionTitle,
+                    { color: active ? palette.primary : palette.text },
+                  ]}>
+                  {t('settings.categoryColumnsOption', { count: col })}
+                </Text>
+                <View style={styles.columnPreviewBox}>
+                  {PREVIEW_ROW_INDICES.map((rowIdx) => (
+                    <View key={rowIdx} style={styles.columnPreviewRow}>
+                      {Array.from({ length: col }, (_, cellIdx) => (
+                        <View
+                          key={cellIdx}
+                          style={[
+                            styles.columnPreviewCell,
+                            {
+                              backgroundColor: active
+                                ? palette.primary + '33'
+                                : palette.surfaceSecondary,
+                              borderColor: active
+                                ? palette.primary
+                                : palette.border,
+                            },
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      {isSorting ? (
+        <View style={styles.sortListWrap}>
+          {visibleList.map((cat, idx) => {
+            const isRowStart = idx % columns === 0;
+            const rowNumber = Math.floor(idx / columns) + 1;
+            const isFirst = idx === 0;
+            const isLast = idx === visibleList.length - 1;
+            const isFocused = activeSortId === cat.id;
+
+            return (
+              <View key={cat.id}>
+                {isRowStart && (
+                  <View
+                    style={[
+                      styles.rowGroupHeader,
+                      idx > 0 && { marginTop: 8 },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.rowGroupHeaderText,
+                        { color: palette.textMuted },
+                      ]}>
+                      {t('settings.categoryRowLabel', { row: rowNumber })}
+                    </Text>
+                    <View
+                      style={[
+                        styles.rowGroupLine,
+                        { backgroundColor: palette.border },
+                      ]}
+                    />
+                  </View>
+                )}
+                <Pressable
+                  onPress={() => onSelectSortItem(cat.id)}
+                  style={[
+                    styles.sortRow,
+                    {
+                      backgroundColor: isFocused
+                        ? palette.primarySoft
+                        : palette.background,
+                      borderColor: isFocused
+                        ? palette.primary + '55'
+                        : palette.border,
+                      borderLeftWidth: isFocused ? 4 : StyleSheet.hairlineWidth,
+                      borderLeftColor: isFocused
+                        ? palette.primary
+                        : palette.border,
+                      paddingLeft: isFocused ? 9 : 12,
+                    },
+                  ]}>
+                  <View
+                    style={[
+                      styles.sortCatIconWrap,
+                      {
+                        backgroundColor: cat.color + '1F',
+                        opacity: cat.isHidden ? 0.55 : 1,
+                      },
+                    ]}>
+                    <Ionicons name={cat.icon} size={18} color={cat.color} />
+                  </View>
+                  <View style={styles.sortCatBody}>
+                    <Text
+                      style={[
+                        styles.sortCatName,
+                        {
+                          color: isFocused
+                            ? palette.primary
+                            : cat.isHidden
+                              ? palette.textMuted
+                              : palette.text,
+                        },
+                      ]}
+                      numberOfLines={1}>
+                      {cat.name}
+                    </Text>
+                    {cat.isHidden && (
+                      <View
+                        style={[
+                          styles.hiddenBadge,
+                          { backgroundColor: palette.surfaceSecondary },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.hiddenBadgeText,
+                            { color: palette.textMuted },
+                          ]}>
+                          {t('accounts.hiddenBadge')}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={styles.sortControls}>
+                    <Pressable
+                      disabled={isFirst}
+                      onPress={() =>
+                        onMoveCategory({
+                          type,
+                          id: cat.id,
+                          direction: SORT_DIRECTION.up,
+                          showHidden,
+                        })
+                      }
+                      android_ripple={{
+                        color: btnRipple,
+                        borderless: false,
+                        foreground: true,
+                      }}
+                      style={({ pressed }) => [
+                        styles.sortBtn,
+                        {
+                          backgroundColor: isFocused
+                            ? palette.surface
+                            : palette.surfaceSecondary,
+                          borderColor: isFocused
+                            ? palette.primary + '55'
+                            : 'transparent',
+                          opacity: isFirst ? 0.28 : 1,
+                          transform: [{ scale: !isFirst && pressed ? 0.92 : 1 }],
+                        },
+                      ]}>
+                      <Ionicons
+                        name="arrow-up"
+                        size={19}
+                        color={isFocused ? palette.primary : palette.text}
+                      />
+                    </Pressable>
+                    <Pressable
+                      disabled={isLast}
+                      onPress={() =>
+                        onMoveCategory({
+                          type,
+                          id: cat.id,
+                          direction: SORT_DIRECTION.down,
+                          showHidden,
+                        })
+                      }
+                      android_ripple={{
+                        color: btnRipple,
+                        borderless: false,
+                        foreground: true,
+                      }}
+                      style={({ pressed }) => [
+                        styles.sortBtn,
+                        {
+                          backgroundColor: isFocused
+                            ? palette.surface
+                            : palette.surfaceSecondary,
+                          borderColor: isFocused
+                            ? palette.primary + '55'
+                            : 'transparent',
+                          opacity: isLast ? 0.28 : 1,
+                          transform: [{ scale: !isLast && pressed ? 0.92 : 1 }],
+                        },
+                      ]}>
+                      <Ionicons
+                        name="arrow-down"
+                        size={19}
+                        color={isFocused ? palette.primary : palette.text}
+                      />
+                    </Pressable>
+                  </View>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      ) : (
+        <View style={styles.categoryGrid}>
+          {visibleList.map((cat) => (
+            <View
+              key={cat.id}
+              style={[styles.categoryGridItem, { width: itemWidth }]}>
+              <Pressable
+                onPress={() => onEditCategory(cat)}
+                android_ripple={{
+                  color: cat.color + '33',
+                  borderless: false,
+                  foreground: true,
+                }}
+                style={({ pressed }) => [
+                  styles.catGridCell,
+                  {
+                    backgroundColor: palette.background,
+                    borderColor: palette.border,
+                    opacity: cat.isHidden ? 0.55 : 1,
+                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                  },
+                ]}>
+                <View
+                  style={[
+                    styles.catIconWrap,
+                    { backgroundColor: cat.color + '1F' },
+                  ]}>
+                  <Ionicons name={cat.icon} size={20} color={cat.color} />
+                </View>
+                <Text
+                  style={[styles.catGridLabel, { color: palette.text }]}
+                  maxFontSizeMultiplier={1.15}
+                  numberOfLines={1}>
+                  {cat.name}
+                </Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {hiddenCount > 0 && (
+        <Pressable
+          onPress={onToggleShowHidden}
+          style={styles.hiddenCategoryToggle}>
+          <Ionicons
+            name={showHidden ? 'eye-off-outline' : 'eye-outline'}
+            size={15}
+            color={palette.textSecondary}
+          />
+          <Text
+            style={[
+              styles.hiddenCategoryToggleText,
+              { color: palette.textSecondary },
+            ]}>
+            {showHidden
+              ? t('settings.hideHiddenCategories')
+              : t('settings.showHiddenCategories', { count: hiddenCount })}
+          </Text>
+        </Pressable>
+      )}
+
+      {isSorting ? (
+        <Pressable
+          onPress={onFinishSorting}
+          android_ripple={{
+            color: 'rgba(255, 255, 255, 0.24)',
+            borderless: false,
+            foreground: true,
+          }}
+          style={({ pressed }) => [
+            styles.addCategoryBtn,
+            {
+              backgroundColor: palette.primary,
+              opacity: pressed ? 0.85 : 1,
+            },
+          ]}>
+          <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+          <Text style={[styles.addCategoryText, { color: '#FFFFFF' }]}>
+            {t('settings.doneSortingCategories')}
+          </Text>
+        </Pressable>
+      ) : (
+        <View style={styles.categoryFooterRow}>
+          <Pressable
+            onPress={() => onAddCategory(type)}
+            android_ripple={{
+              color: palette.primary + '22',
+              borderless: false,
+              foreground: true,
+            }}
+            style={({ pressed }) => [
+              styles.categoryFooterBtn,
+              {
+                flex: 1,
+                backgroundColor: palette.primarySoft,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}>
+            <Ionicons name="add" size={18} color={palette.primary} />
+            <Text style={[styles.addCategoryText, { color: palette.primary }]}>
+              {t('common.add')}
+            </Text>
+          </Pressable>
+          {visibleList.length > 1 && (
+            <Pressable
+              onPress={() => onStartSorting(type)}
+              android_ripple={{
+                color: rippleColor,
+                borderless: false,
+                foreground: true,
+              }}
+              style={({ pressed }) => [
+                styles.categoryFooterBtn,
+                {
+                  flex: 1,
+                  backgroundColor: palette.surfaceSecondary,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}>
+              <Ionicons
+                name="swap-vertical-outline"
+                size={16}
+                color={palette.text}
+              />
+              <Text style={[styles.addCategoryText, { color: palette.text }]}>
+                {t('settings.sortCategories')}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+    </View>
+  );
+};
+
 const SettingsScreen: FC = () => {
   const db = useSQLiteContext();
   const { version, notifyChange } = useDataSync();
@@ -555,391 +973,6 @@ const SettingsScreen: FC = () => {
     }
   }
 
-  function renderCategoryGrid(params: {
-    type: CategoryType;
-    list: readonly Category[];
-    columns: CategoryGridColumns;
-    showHidden: boolean;
-    onToggleShowHidden: () => void;
-  }) {
-    const { type, list, columns, showHidden, onToggleShowHidden } = params;
-    const itemWidth = getCategoryGridItemWidth(columns);
-    const hiddenCount = list.filter((c) => c.isHidden).length;
-    const visibleList = list.filter((c) => showHidden || !c.isHidden);
-    const isSortingThisType = sortingType === type;
-    const btnRipple = isDark
-      ? 'rgba(255, 255, 255, 0.22)'
-      : palette.primary + '33';
-
-    return (
-      <View style={[styles.accordionBody, { borderTopColor: palette.border }]}>
-        <View style={styles.columnSelectorWrap}>
-          <Text
-            style={[
-              styles.columnSelectorLabel,
-              { color: palette.textSecondary },
-            ]}>
-            {t('settings.categoryColumnsLabel')}
-          </Text>
-          <View style={styles.columnOptionRow}>
-            {CATEGORY_COLUMN_OPTIONS.map((col) => {
-              const active = columns === col;
-              return (
-                <Pressable
-                  key={col}
-                  onPress={() => handleChangeCategoryColumns(type, col)}
-                  android_ripple={{
-                    color: btnRipple,
-                    borderless: false,
-                    foreground: true,
-                  }}
-                  style={({ pressed }) => [
-                    styles.columnOptionCard,
-                    {
-                      backgroundColor: active
-                        ? palette.primarySoft
-                        : palette.background,
-                      borderColor: active ? palette.primary : palette.border,
-                      transform: [{ scale: pressed ? 0.96 : 1 }],
-                    },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.columnOptionTitle,
-                      { color: active ? palette.primary : palette.text },
-                    ]}>
-                    {t('settings.categoryColumnsOption', { count: col })}
-                  </Text>
-                  <View style={styles.columnPreviewBox}>
-                    {PREVIEW_ROW_INDICES.map((rowIdx) => (
-                      <View key={rowIdx} style={styles.columnPreviewRow}>
-                        {Array.from({ length: col }, (_, cellIdx) => (
-                          <View
-                            key={cellIdx}
-                            style={[
-                              styles.columnPreviewCell,
-                              {
-                                backgroundColor: active
-                                  ? palette.primary + '33'
-                                  : palette.surfaceSecondary,
-                                borderColor: active
-                                  ? palette.primary
-                                  : palette.border,
-                              },
-                            ]}
-                          />
-                        ))}
-                      </View>
-                    ))}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {isSortingThisType ? (
-          <View style={styles.sortListWrap}>
-            {visibleList.map((cat, idx) => {
-              const isRowStart = idx % columns === 0;
-              const rowNumber = Math.floor(idx / columns) + 1;
-              const isFirst = idx === 0;
-              const isLast = idx === visibleList.length - 1;
-              const isFocused = activeSortId === cat.id;
-
-              return (
-                <View key={cat.id}>
-                  {isRowStart && (
-                    <View
-                      style={[
-                        styles.rowGroupHeader,
-                        idx > 0 && { marginTop: 8 },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.rowGroupHeaderText,
-                          { color: palette.textMuted },
-                        ]}>
-                        {t('settings.categoryRowLabel', { row: rowNumber })}
-                      </Text>
-                      <View
-                        style={[
-                          styles.rowGroupLine,
-                          { backgroundColor: palette.border },
-                        ]}
-                      />
-                    </View>
-                  )}
-                  <Pressable
-                    onPress={() => setActiveSortId(cat.id)}
-                    style={[
-                      styles.sortRow,
-                      {
-                        backgroundColor: isFocused
-                          ? palette.primarySoft
-                          : palette.background,
-                        borderColor: isFocused
-                          ? palette.primary + '55'
-                          : palette.border,
-                        borderLeftWidth: isFocused ? 4 : StyleSheet.hairlineWidth,
-                        borderLeftColor: isFocused
-                          ? palette.primary
-                          : palette.border,
-                        paddingLeft: isFocused ? 9 : 12,
-                      },
-                    ]}>
-                    <View
-                      style={[
-                        styles.sortCatIconWrap,
-                        {
-                          backgroundColor: cat.color + '1F',
-                          opacity: cat.isHidden ? 0.55 : 1,
-                        },
-                      ]}>
-                      <Ionicons name={cat.icon} size={18} color={cat.color} />
-                    </View>
-                    <View style={styles.sortCatBody}>
-                      <Text
-                        style={[
-                          styles.sortCatName,
-                          {
-                            color: isFocused
-                              ? palette.primary
-                              : cat.isHidden
-                                ? palette.textMuted
-                                : palette.text,
-                          },
-                        ]}
-                        numberOfLines={1}>
-                        {cat.name}
-                      </Text>
-                      {cat.isHidden && (
-                        <View
-                          style={[
-                            styles.hiddenBadge,
-                            { backgroundColor: palette.surfaceSecondary },
-                          ]}>
-                          <Text
-                            style={[
-                              styles.hiddenBadgeText,
-                              { color: palette.textMuted },
-                            ]}>
-                            {t('accounts.hiddenBadge')}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                    <View style={styles.sortControls}>
-                      <Pressable
-                        disabled={isFirst}
-                        onPress={() =>
-                          moveCategory({
-                            type,
-                            id: cat.id,
-                            direction: SORT_DIRECTION.up,
-                            showHidden,
-                          })
-                        }
-                        android_ripple={{
-                          color: btnRipple,
-                          borderless: false,
-                          foreground: true,
-                        }}
-                        style={({ pressed }) => [
-                          styles.sortBtn,
-                          {
-                            backgroundColor: isFocused
-                              ? palette.surface
-                              : palette.surfaceSecondary,
-                            borderColor: isFocused
-                              ? palette.primary + '55'
-                              : 'transparent',
-                            opacity: isFirst ? 0.28 : 1,
-                            transform: [{ scale: !isFirst && pressed ? 0.92 : 1 }],
-                          },
-                        ]}>
-                        <Ionicons
-                          name="arrow-up"
-                          size={19}
-                          color={isFocused ? palette.primary : palette.text}
-                        />
-                      </Pressable>
-                      <Pressable
-                        disabled={isLast}
-                        onPress={() =>
-                          moveCategory({
-                            type,
-                            id: cat.id,
-                            direction: SORT_DIRECTION.down,
-                            showHidden,
-                          })
-                        }
-                        android_ripple={{
-                          color: btnRipple,
-                          borderless: false,
-                          foreground: true,
-                        }}
-                        style={({ pressed }) => [
-                          styles.sortBtn,
-                          {
-                            backgroundColor: isFocused
-                              ? palette.surface
-                              : palette.surfaceSecondary,
-                            borderColor: isFocused
-                              ? palette.primary + '55'
-                              : 'transparent',
-                            opacity: isLast ? 0.28 : 1,
-                            transform: [{ scale: !isLast && pressed ? 0.92 : 1 }],
-                          },
-                        ]}>
-                        <Ionicons
-                          name="arrow-down"
-                          size={19}
-                          color={isFocused ? palette.primary : palette.text}
-                        />
-                      </Pressable>
-                    </View>
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={styles.categoryGrid}>
-            {visibleList.map((cat) => (
-              <View
-                key={cat.id}
-                style={[styles.categoryGridItem, { width: itemWidth }]}>
-                <Pressable
-                  onPress={() => openEditCategory(cat)}
-                  android_ripple={{
-                    color: cat.color + '33',
-                    borderless: false,
-                    foreground: true,
-                  }}
-                  style={({ pressed }) => [
-                    styles.catGridCell,
-                    {
-                      backgroundColor: palette.background,
-                      borderColor: palette.border,
-                      opacity: cat.isHidden ? 0.55 : 1,
-                      transform: [{ scale: pressed ? 0.94 : 1 }],
-                    },
-                  ]}>
-                  <View
-                    style={[
-                      styles.catIconWrap,
-                      { backgroundColor: cat.color + '1F' },
-                    ]}>
-                    <Ionicons name={cat.icon} size={20} color={cat.color} />
-                  </View>
-                  <Text
-                    style={[styles.catGridLabel, { color: palette.text }]}
-                    maxFontSizeMultiplier={1.15}
-                    numberOfLines={1}>
-                    {cat.name}
-                  </Text>
-                </Pressable>
-              </View>
-            ))}
-          </View>
-        )}
-
-        {hiddenCount > 0 && (
-          <Pressable
-            onPress={onToggleShowHidden}
-            style={styles.hiddenCategoryToggle}>
-            <Ionicons
-              name={showHidden ? 'eye-off-outline' : 'eye-outline'}
-              size={15}
-              color={palette.textSecondary}
-            />
-            <Text
-              style={[
-                styles.hiddenCategoryToggleText,
-                { color: palette.textSecondary },
-              ]}>
-              {showHidden
-                ? t('settings.hideHiddenCategories')
-                : t('settings.showHiddenCategories', { count: hiddenCount })}
-            </Text>
-          </Pressable>
-        )}
-
-        {isSortingThisType ? (
-          <Pressable
-            onPress={finishSorting}
-            android_ripple={{
-              color: 'rgba(255, 255, 255, 0.24)',
-              borderless: false,
-              foreground: true,
-            }}
-            style={({ pressed }) => [
-              styles.addCategoryBtn,
-              {
-                backgroundColor: palette.primary,
-                opacity: pressed ? 0.85 : 1,
-              },
-            ]}>
-            <Ionicons name="checkmark" size={18} color="#FFFFFF" />
-            <Text style={[styles.addCategoryText, { color: '#FFFFFF' }]}>
-              {t('settings.doneSortingCategories')}
-            </Text>
-          </Pressable>
-        ) : (
-          <View style={styles.categoryFooterRow}>
-            <Pressable
-              onPress={() => openAddCategory(type)}
-              android_ripple={{
-                color: palette.primary + '22',
-                borderless: false,
-                foreground: true,
-              }}
-              style={({ pressed }) => [
-                styles.categoryFooterBtn,
-                {
-                  flex: 1,
-                  backgroundColor: palette.primarySoft,
-                  opacity: pressed ? 0.8 : 1,
-                },
-              ]}>
-              <Ionicons name="add" size={18} color={palette.primary} />
-              <Text style={[styles.addCategoryText, { color: palette.primary }]}>
-                {t('common.add')}
-              </Text>
-            </Pressable>
-            {visibleList.length > 1 && (
-              <Pressable
-                onPress={() => startSorting(type)}
-                android_ripple={{
-                  color: rippleColor,
-                  borderless: false,
-                  foreground: true,
-                }}
-                style={({ pressed }) => [
-                  styles.categoryFooterBtn,
-                  {
-                    flex: 1,
-                    backgroundColor: palette.surfaceSecondary,
-                    opacity: pressed ? 0.8 : 1,
-                  },
-                ]}>
-                <Ionicons
-                  name="swap-vertical-outline"
-                  size={16}
-                  color={palette.text}
-                />
-                <Text style={[styles.addCategoryText, { color: palette.text }]}>
-                  {t('settings.sortCategories')}
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        )}
-      </View>
-    );
-  }
-
   const themeSubLabel = (() => {
     if (preference === THEME_PREFERENCE.system) return t('settings.themeSystem');
     if (preference === THEME_PREFERENCE.light) return t('settings.themeLight');
@@ -1387,14 +1420,25 @@ const SettingsScreen: FC = () => {
             />
           </Pressable>
 
-          {expanded === 'expense' &&
-            renderCategoryGrid({
-              type: CATEGORY_TYPE.expense,
-              list: expenseCategories,
-              columns: expenseColumns,
-              showHidden: showHiddenExpense,
-              onToggleShowHidden: () => setShowHiddenExpense((v) => !v),
-            })}
+          {expanded === 'expense' && (
+            <CategoryGridSection
+              type={CATEGORY_TYPE.expense}
+              list={expenseCategories}
+              columns={expenseColumns}
+              showHidden={showHiddenExpense}
+              isSorting={sortingType === CATEGORY_TYPE.expense}
+              activeSortId={activeSortId}
+              rippleColor={rippleColor}
+              onToggleShowHidden={() => setShowHiddenExpense((v) => !v)}
+              onChangeColumns={handleChangeCategoryColumns}
+              onSelectSortItem={setActiveSortId}
+              onMoveCategory={moveCategory}
+              onEditCategory={openEditCategory}
+              onFinishSorting={finishSorting}
+              onAddCategory={openAddCategory}
+              onStartSorting={startSorting}
+            />
+          )}
         </View>
 
         {/* Accordion 2: Income Categories */}
@@ -1437,14 +1481,25 @@ const SettingsScreen: FC = () => {
             />
           </Pressable>
 
-          {expanded === 'income' &&
-            renderCategoryGrid({
-              type: CATEGORY_TYPE.income,
-              list: incomeCategories,
-              columns: incomeColumns,
-              showHidden: showHiddenIncome,
-              onToggleShowHidden: () => setShowHiddenIncome((v) => !v),
-            })}
+          {expanded === 'income' && (
+            <CategoryGridSection
+              type={CATEGORY_TYPE.income}
+              list={incomeCategories}
+              columns={incomeColumns}
+              showHidden={showHiddenIncome}
+              isSorting={sortingType === CATEGORY_TYPE.income}
+              activeSortId={activeSortId}
+              rippleColor={rippleColor}
+              onToggleShowHidden={() => setShowHiddenIncome((v) => !v)}
+              onChangeColumns={handleChangeCategoryColumns}
+              onSelectSortItem={setActiveSortId}
+              onMoveCategory={moveCategory}
+              onEditCategory={openEditCategory}
+              onFinishSorting={finishSorting}
+              onAddCategory={openAddCategory}
+              onStartSorting={startSorting}
+            />
+          )}
         </View>
 
         {/* Accordion 3: Backup & Restore */}

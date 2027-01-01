@@ -212,14 +212,25 @@ export const DatePickerModal: FC<DatePickerModalProps> = ({
     };
   }, []);
 
+  const [prevSyncKey, setPrevSyncKey] = useState(
+    () => `${visible}:${value.getFullYear()}-${value.getMonth()}`,
+  );
+  const syncKey = `${visible}:${value.getFullYear()}-${value.getMonth()}`;
+  if (syncKey !== prevSyncKey) {
+    setPrevSyncKey(syncKey);
+    if (visible) {
+      setCurrentIndex(getMonthIndex(value, anchorDate));
+    }
+  }
+
   // Modal 開啟時將 FlatList 透過 ref 捲動定位到已選日期所屬的月份頁
   useEffect(() => {
     if (visible) {
       const targetIdx = getMonthIndex(value, anchorDate);
-      setCurrentIndex(targetIdx);
-      requestAnimationFrame(() => {
+      const rafId = requestAnimationFrame(() => {
         listRef.current?.scrollToIndex({ index: targetIdx, animated: false });
       });
+      return () => cancelAnimationFrame(rafId);
     }
   }, [visible, value, anchorDate]);
 
@@ -351,7 +362,7 @@ export const DatePickerModal: FC<DatePickerModalProps> = ({
           {/* Month Header */}
           <View style={styles.header}>
             <Pressable
-              onPress={() => goByDelta(-1)}
+              onPress={() => goByDelta(MONTH_STEP.prev)}
               android_ripple={{
                 color: iconRippleColor,
                 borderless: false,
@@ -371,7 +382,7 @@ export const DatePickerModal: FC<DatePickerModalProps> = ({
               })}
             </Text>
             <Pressable
-              onPress={() => goByDelta(1)}
+              onPress={() => goByDelta(MONTH_STEP.next)}
               android_ripple={{
                 color: iconRippleColor,
                 borderless: false,
